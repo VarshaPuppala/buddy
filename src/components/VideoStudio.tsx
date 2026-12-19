@@ -12,7 +12,7 @@ import {
   Play,
 } from "lucide-react";
 import { MediaAsset, VideoScene } from "@/lib/types";
-import { renderTenSecondVideo } from "@/lib/videoRenderer";
+import { renderBuddyTenSecondVideo } from "@/lib/buddyVisualEngine";
 
 interface VideoStudioProps {
   onAssetCreated: (asset: MediaAsset) => void;
@@ -20,16 +20,16 @@ interface VideoStudioProps {
 }
 
 const VIDEO_STYLES = [
-  { id: "cinematic", label: "Cinematic Film" },
-  { id: "anime", label: "Anime Movie" },
-  { id: "3d-render", label: "3D Unreal Engine" },
+  { id: "cinematic", label: "Cinematic" },
+  { id: "anime", label: "Anime" },
+  { id: "minimalist", label: "Minimalist" },
 ];
 
 const VIDEO_PROMPTS = [
-  "A lone astronaut discovering a glowing crystal ocean on an alien moon at twilight",
-  "A sleek electric hypercar racing along a rainy neon cyberpunk highway at midnight",
-  "A majestic golden dragon soaring above snowy Himalayan peaks during sunrise",
-  "A serene Japanese cherry blossom garden transitioning from golden afternoon to starry night",
+  "Ringed planet rising above a deep space nebula and starry horizon",
+  "Rainy neon cyberpunk metropolis with glowing skyline reflections at midnight",
+  "Golden sunset over serene ocean waves with shimmering light",
+  "Emerald aurora borealis dancing over misty pine forest mountains",
 ];
 
 export default function VideoStudio({
@@ -61,31 +61,15 @@ export default function VideoStudio({
     setIsGenerating(true);
     setError(null);
     setProgress(5);
-    setProgressLabel("AI Film Director writing 4-scene 10-second storyboard...");
+    setProgressLabel("Initializing Buddy local 10-second video renderer...");
     setScenes([]);
     setVideoUrl(null);
 
     try {
-      const planRes = await fetch("/api/video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: p,
-          style,
-          aspectRatio,
-        }),
-      });
-
-      const plan = await planRes.json();
-      if (!planRes.ok) throw new Error(plan.error || "Failed to direct video storyboard");
-
-      setScenes(plan.scenes);
-
-      const rendered = await renderTenSecondVideo({
-        scenes: plan.scenes,
-        width: plan.width,
-        height: plan.height,
-        durationSeconds: 10,
+      const rendered = await renderBuddyTenSecondVideo({
+        prompt: p,
+        style,
+        aspectRatio,
         showCaptions,
         includeAmbientAudio: includeAudio,
         onProgress: (pct, label) => {
@@ -94,6 +78,7 @@ export default function VideoStudio({
         },
       });
 
+      setScenes(rendered.scenes);
       setVideoUrl(rendered.blobUrl);
       setActivePrompt(p);
 
@@ -106,7 +91,7 @@ export default function VideoStudio({
         style,
         aspectRatio,
         durationSeconds: 10,
-        scenes: plan.scenes,
+        scenes: rendered.scenes,
         createdAt: new Date().toISOString(),
       };
       onAssetCreated(asset);
@@ -114,7 +99,7 @@ export default function VideoStudio({
       setError(
         err instanceof Error
           ? err.message
-          : "Video generation failed. Please try again."
+          : "Local 10-second video generation failed. Please try again."
       );
     } finally {
       setIsGenerating(false);
@@ -132,7 +117,6 @@ export default function VideoStudio({
   return (
     <div className="flex h-full flex-col overflow-y-auto px-5 py-6 sm:px-8">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-        {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-purple-500 shadow-lg shadow-indigo-500/25">
@@ -140,25 +124,24 @@ export default function VideoStudio({
             </div>
             <div>
               <h2 className="text-lg font-semibold text-white">
-                Buddy 10-Second AI Video Studio
+                Buddy 10-Second Video Creator
               </h2>
               <p className="text-xs text-slate-400">
-                Directs a 4-shot AI storyboard, generates HD scenes, and renders a downloadable 10.0s video — 100% free
+                100% self-owned on-device 30fps HD video synthesis with live motion, captions & ambient audio
               </p>
             </div>
           </div>
           <span className="rounded-full border border-sky-400/25 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300">
-            10.0s HD • 30fps • Free Engine
+            10.0s HD • 30fps • Zero External APIs
           </span>
         </div>
 
-        {/* Prompt Composer */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 shadow-xl backdrop-blur-md">
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             rows={3}
-            placeholder="Describe your 10-second video scene... (e.g. 'A glowing whale swimming through clouds above a neon city at sunset')"
+            placeholder="Describe your 10-second animated video... (e.g. 'Neon cyberpunk city in rain', 'Aurora borealis over snowy mountains')"
             className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0e17] p-3.5 text-sm text-white placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none"
           />
 
@@ -185,7 +168,7 @@ export default function VideoStudio({
                 className="rounded-lg border border-white/10 bg-[#0d111b] px-3 py-1.5 text-xs text-slate-200 focus:border-sky-400 focus:outline-none"
               >
                 <option value="16:9">16:9 Widescreen HD</option>
-                <option value="9:16">9:16 Reels / Shorts</option>
+                <option value="9:16">9:16 Vertical Shorts</option>
               </select>
             </div>
 
@@ -244,7 +227,6 @@ export default function VideoStudio({
           )}
         </div>
 
-        {/* Video Stage */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-4 lg:col-span-2">
             <div className="relative flex min-h-[360px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-[#0b0e17] p-4">
@@ -266,7 +248,7 @@ export default function VideoStudio({
                     </div>
                   </div>
                   <p className="text-xs text-slate-500">
-                    Rendering smooth camera pan/zoom, crossfade transitions & ambient audio
+                    Synthesizing live parallax layers, particles, crossfades & Web Audio score locally
                   </p>
                 </div>
               ) : videoUrl ? (
@@ -298,20 +280,19 @@ export default function VideoStudio({
                 <div className="flex flex-col items-center gap-2 text-center text-slate-500">
                   <Play className="h-10 w-10 text-slate-600" />
                   <p className="text-sm text-slate-300">
-                    Your 10-second AI video plays here
+                    Your 10-second locally synthesized video plays here
                   </p>
                   <p className="max-w-sm text-xs text-slate-500">
-                    Buddy directs 4 cohesive scenes with camera motion, smooth crossfades, and cinematic captions
+                    4 animated scenes rendered at 30fps directly on your device with zero external servers
                   </p>
                 </div>
               )}
             </div>
 
-            {/* 4-Scene Storyboard Strip */}
             {scenes.length > 0 && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
                 <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  AI Director Storyboard (4 × 2.5s = 10.0s)
+                  Buddy 4-Act Storyboard (4 × 2.5s = 10.0s)
                 </h3>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {scenes.map((scene) => (
@@ -319,18 +300,17 @@ export default function VideoStudio({
                       key={scene.index}
                       className="overflow-hidden rounded-xl border border-white/10 bg-[#0b0e17]"
                     >
-                      {scene.imageUrl && (
+                      {scene.previewUrl && (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={scene.imageUrl}
+                          src={scene.previewUrl}
                           alt={scene.caption}
                           className="aspect-video w-full object-cover"
                         />
                       )}
                       <div className="p-2">
                         <div className="flex items-center justify-between text-[10px] text-sky-300">
-                          <span>Shot {scene.index + 1}</span>
-                          <span className="uppercase">{scene.motion}</span>
+                          <span>{scene.title}</span>
                         </div>
                         <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
                           {scene.caption}
@@ -343,7 +323,6 @@ export default function VideoStudio({
             )}
           </div>
 
-          {/* Ideas Column */}
           <div className="space-y-4">
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
               <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">

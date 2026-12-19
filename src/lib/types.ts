@@ -3,16 +3,19 @@ export type PersonaId =
   | "teacher"
   | "writer"
   | "coder"
-  | "researcher"
-  | "astra";
+  | "analyst"
+  | "voice";
 
-export type FreeProviderId =
-  | "pollinations"
-  | "gemini-free"
-  | "groq-free"
-  | "openrouter-free";
+export type EngineMode = "browser-webgpu" | "self-hosted";
 
-export type ActiveTab = "chat" | "astra" | "image" | "video" | "gallery";
+export type LocalModelId =
+  | "SmolLM2-360M-Instruct-q4f16_1-MLC"
+  | "Llama-3.2-1B-Instruct-q4f16_1-MLC"
+  | "Qwen2.5-1.5B-Instruct-q4f16_1-MLC"
+  | "Llama-3.2-3B-Instruct-q4f16_1-MLC"
+  | "Qwen2.5-3B-Instruct-q4f16_1-MLC";
+
+export type ActiveTab = "chat" | "voice" | "image" | "video" | "gallery";
 
 export interface Persona {
   id: PersonaId;
@@ -46,11 +49,20 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface VideoScene {
+  index: number;
+  title: string;
+  caption: string;
+  motion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
+  biome: string;
+  timeOfDay: string;
+  previewUrl?: string;
+}
+
 export interface MediaAsset {
   id: string;
   type: "image" | "video";
   prompt: string;
-  enhancedPrompt?: string;
   url: string;
   thumbnailUrl?: string;
   style?: string;
@@ -60,31 +72,23 @@ export interface MediaAsset {
   scenes?: VideoScene[];
 }
 
-export interface VideoScene {
-  index: number;
-  visualPrompt: string;
-  caption: string;
-  motion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
-  imageUrl?: string;
-}
-
-export interface FreeProviderSettings {
-  provider: FreeProviderId;
-  geminiApiKey: string;
-  groqApiKey: string;
-  openrouterApiKey: string;
-  hfToken: string;
+export interface BuddySettings {
+  engineMode: EngineMode;
+  localModelId: LocalModelId;
+  selfHostedLlmUrl: string;
+  selfHostedLlmModel: string;
+  selfHostedSdUrl: string;
   voiceRate: number;
   voicePitch: number;
   autoSpeak: boolean;
 }
 
-export const DEFAULT_SETTINGS: FreeProviderSettings = {
-  provider: "pollinations",
-  geminiApiKey: "",
-  groqApiKey: "",
-  openrouterApiKey: "",
-  hfToken: "",
+export const DEFAULT_SETTINGS: BuddySettings = {
+  engineMode: "browser-webgpu",
+  localModelId: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  selfHostedLlmUrl: "http://localhost:11434/v1/chat/completions",
+  selfHostedLlmModel: "llama3.2",
+  selfHostedSdUrl: "",
   voiceRate: 1.0,
   voicePitch: 1.0,
   autoSpeak: false,

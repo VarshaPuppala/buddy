@@ -1,7 +1,7 @@
 {
-  "name": "Buddy AI Studio",
+  "name": "Buddy AI",
   "short_name": "Buddy",
-  "description": "Free multimodal AI assistant with Claude/Gemini chat, Astra live voice, image generation, and 10-second AI video studio.",
+  "description": "Independent personal AI assistant with on-device open-source neural LLM, live voice conversation, image studio, and 10-second HD video engine.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#080a10",

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Script from "next/script";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -14,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Buddy — Free Multimodal AI Assistant, Voice, Image & 10s Video Studio",
+  title: "Buddy — Your Independent Personal AI Assistant, Voice, Image & 10s Video Studio",
   description:
-    "Your personal open-source AI companion combining Claude-level writing & reasoning, Gemini-style multimodal creativity, Astra live voice, free image generation, and 10-second AI video synthesis.",
+    "100% self-contained personal AI assistant running open-source neural models directly on your device — with voice chat, creative image synthesis, and 10-second HD video generation.",
   manifest: "/manifest.json",
   icons: {
     icon: "/icon.svg",
@@ -35,8 +34,6 @@ export default function RootLayout({
     >
       <body className="min-h-full bg-[#080a10] text-slate-100 font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
         {children}
-        {/* Free keyless browser AI fallback SDK */}
-        <Script src="https://js.puter.com/v2/" strategy="afterInteractive" />
       </body>
     </html>
   );

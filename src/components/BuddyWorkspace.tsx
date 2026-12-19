@@ -17,7 +17,7 @@ import {
   Copy,
   Check,
   Trash2,
-  Sliders,
+  Cpu,
   Cloud,
   Menu,
   X,
@@ -29,13 +29,14 @@ import {
   Code2,
   Compass,
   Bot,
+  ShieldCheck,
 } from "lucide-react";
 import {
   ActiveTab,
+  BuddySettings,
   ChatMessage,
   Conversation,
   DEFAULT_SETTINGS,
-  FreeProviderSettings,
   MediaAsset,
   PersonaId,
 } from "@/lib/types";
@@ -55,10 +56,19 @@ import {
   syncUpsertConversation,
 } from "@/lib/storage";
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { renderTenSecondVideo } from "@/lib/videoRenderer";
-import { streamFreeChatResponse } from "@/lib/freeClientChat";
+import {
+  BrainLoadStatus,
+  ensureLocalBrainLoaded,
+  generateBuddyResponse,
+  interruptLocalBrain,
+  LOCAL_MODELS,
+} from "@/lib/buddyBrain";
+import {
+  generateBuddyImageLocal,
+  renderBuddyTenSecondVideo,
+} from "@/lib/buddyVisualEngine";
 import MarkdownRenderer from "./MarkdownRenderer";
-import AstraVoiceMode from "./AstraVoiceMode";
+import BuddyVoiceMode from "./BuddyVoiceMode";
 import ImageStudio from "./ImageStudio";
 import VideoStudio from "./VideoStudio";
 import MediaGallery from "./MediaGallery";
@@ -72,9 +82,9 @@ function PersonaIcon({ id, className }: { id: PersonaId; className?: string }) {
       return <Feather className={className} />;
     case "coder":
       return <Code2 className={className} />;
-    case "researcher":
+    case "analyst":
       return <Compass className={className} />;
-    case "astra":
+    case "voice":
       return <Radio className={className} />;
     default:
       return <Sparkles className={className} />;
@@ -127,7 +137,7 @@ export default function BuddyWorkspace() {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [persona, setPersona] = useState<PersonaId>("buddy");
   const [mediaAssets, setMediaAssets] = useState<MediaAsset[]>([]);
-  const [settings, setSettings] = useState<FreeProviderSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<BuddySettings>(DEFAULT_SETTINGS);
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
@@ -136,12 +146,17 @@ export default function BuddyWorkspace() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<"settings" | "account">("settings");
   const [user, setUser] = useState<{ id: string; email: string } | null>(null);
+  const [brainStatus, setBrainStatus] = useState<BrainLoadStatus>({
+    state: "idle",
+    modelId: null,
+    progress: 0,
+    text: "On-device neural brain ready to initialize",
+  });
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
-  // Hydrate local storage + Supabase session on mount
   useEffect(() => {
     setSettings(loadSettings());
     const localConvs = loadLocalConversations();
@@ -178,6 +193,11 @@ export default function BuddyWorkspace() {
   );
 
   const currentPersona = getPersona(persona);
+  const currentModelSpec = useMemo(
+    () =>
+      LOCAL_MODELS.find((m) => m.id === settings.localModelId) ?? LOCAL_MODELS[1],
+    [settings.localModelId]
+  );
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -240,6 +260,15 @@ export default function BuddyWorkspace() {
     }
   };
 
+  const handleWarmupBrain = async () => {
+    if (brainStatus.state === "loading" || brainStatus.state === "ready") return;
+    try {
+      await ensureLocalBrainLoaded(settings.localModelId, setBrainStatus);
+    } catch {
+      // status updated inside ensureLocalBrainLoaded
+    }
+  };
+
   const speakMessage = useCallback(
     (msgId: string, content: string) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -258,7 +287,7 @@ export default function BuddyWorkspace() {
       utter.pitch = settings.voicePitch || 1.0;
       const voices = window.speechSynthesis.getVoices();
       const preferred =
-        voices.find((v) => /Google US English|Natural|Aria|Jenny|Samantha/i.test(v.name)) ||
+        voices.find((v) => /Natural|Aria|Jenny|Samantha|US English/i.test(v.name)) ||
         voices.find((v) => v.lang.startsWith("en"));
       if (preferred) utter.voice = preferred;
       utter.onend = () => setSpeakingMsgId(null);
@@ -310,8 +339,9 @@ export default function BuddyWorkspace() {
     rec.start();
   };
 
-  const handleStopGeneration = () => {
+  const handleStopGeneration = async () => {
     abortRef.current?.abort();
+    await interruptLocalBrain();
     setIsSending(false);
   };
 
@@ -356,8 +386,8 @@ export default function BuddyWorkspace() {
       role: "assistant",
       content: mediaIntent
         ? mediaIntent.type === "image"
-          ? `Generating your free AI image for: **${mediaIntent.prompt}**...`
-          : `Directing and rendering your 10-second HD video for: **${mediaIntent.prompt}**...`
+          ? `Rendering local image for **${mediaIntent.prompt}**...`
+          : `Synthesizing 10-second HD video locally for **${mediaIntent.prompt}**...`
         : "",
       persona,
       createdAt: new Date().toISOString(),
@@ -391,38 +421,30 @@ export default function BuddyWorkspace() {
     };
 
     try {
-      // Inline Image Generation inside Chat
+      // 100% Local Inline Image Generation
       if (mediaIntent?.type === "image") {
-        const res = await fetch("/api/image", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: mediaIntent.prompt,
-            style: "photorealistic",
-            aspectRatio: "16:9",
-            enhance: true,
-          }),
+        const res = await generateBuddyImageLocal({
+          prompt: mediaIntent.prompt,
+          style: "cinematic",
+          aspectRatio: "16:9",
+          selfHostedSdUrl:
+            settings.engineMode === "self-hosted" ? settings.selfHostedSdUrl : undefined,
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Image generation failed");
-        const verify = await fetch(data.url);
-        if (!verify.ok) throw new Error("Free image server temporarily busy.");
 
         const asset: MediaAsset = {
           id: crypto.randomUUID(),
           type: "image",
           prompt: mediaIntent.prompt,
-          enhancedPrompt: data.enhancedPrompt,
-          url: data.url,
-          style: "photorealistic",
+          url: res.dataUrl,
+          style: "cinematic",
           aspectRatio: "16:9",
           createdAt: new Date().toISOString(),
         };
         handleAssetCreated(asset);
         updateAssistant(
           {
-            content: `Here is your generated image for **“${mediaIntent.prompt}”**:`,
-            mediaUrl: data.url,
+            content: `Generated locally on your device for **“${mediaIntent.prompt}”**:`,
+            mediaUrl: res.dataUrl,
             mediaType: "image",
             mediaPrompt: mediaIntent.prompt,
             isStreaming: false,
@@ -432,30 +454,17 @@ export default function BuddyWorkspace() {
         return;
       }
 
-      // Inline 10-Second Video Generation inside Chat
+      // 100% Local Inline 10-Second Video Generation
       if (mediaIntent?.type === "video") {
-        const planRes = await fetch("/api/video", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: mediaIntent.prompt,
-            style: "cinematic",
-            aspectRatio: "16:9",
-          }),
-        });
-        const plan = await planRes.json();
-        if (!planRes.ok) throw new Error(plan.error || "Video storyboard failed");
-
-        const rendered = await renderTenSecondVideo({
-          scenes: plan.scenes,
-          width: plan.width,
-          height: plan.height,
-          durationSeconds: 10,
+        const rendered = await renderBuddyTenSecondVideo({
+          prompt: mediaIntent.prompt,
+          style: "cinematic",
+          aspectRatio: "16:9",
           showCaptions: true,
           includeAmbientAudio: true,
           onProgress: (pct, label) => {
             updateAssistant({
-              content: `**10-Second AI Video Engine (${pct}%)**\n\n${label}`,
+              content: `**Buddy 10-Second Local Video Engine (${pct}%)**\n\n${label}`,
               isStreaming: true,
             });
           },
@@ -470,13 +479,13 @@ export default function BuddyWorkspace() {
           style: "cinematic",
           aspectRatio: "16:9",
           durationSeconds: 10,
-          scenes: plan.scenes,
+          scenes: rendered.scenes,
           createdAt: new Date().toISOString(),
         };
         handleAssetCreated(asset);
         updateAssistant(
           {
-            content: `Your **10-second HD AI video** for **“${mediaIntent.prompt}”** is ready!`,
+            content: `Your **10-second HD video** for **“${mediaIntent.prompt}”** was rendered 100% locally!`,
             mediaUrl: rendered.blobUrl,
             mediaType: "video",
             mediaPrompt: mediaIntent.prompt,
@@ -487,7 +496,7 @@ export default function BuddyWorkspace() {
         return;
       }
 
-      // Standard Multi-Domain Streaming Chat (with automatic free keyless fallback)
+      // 100% On-Device Neural LLM Chat (zero third-party APIs)
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -495,18 +504,27 @@ export default function BuddyWorkspace() {
         .filter((m) => m.id !== assistantId)
         .map((m) => ({ role: m.role, content: m.content }));
 
-      const accumulated = await streamFreeChatResponse({
+      const accumulated = await generateBuddyResponse({
         messages: historyPayload,
         persona,
         settings,
         signal: controller.signal,
+        onLoadStatus: (st) => {
+          setBrainStatus(st);
+          if (st.state === "loading") {
+            updateAssistant({
+              content: `**Loading Buddy on-device neural weights (${st.progress}%)**\n\n${st.text}\n\n*First-time download caches locally in your browser so future chats run offline & privately.*`,
+              isStreaming: true,
+            });
+          }
+        },
         onChunk: (fullText) => {
           updateAssistant({ content: fullText, isStreaming: true });
         },
       });
 
       const finalContent =
-        accumulated.trim() || "I'm ready whenever you are—try asking me anything!";
+        accumulated.trim() || "I'm ready whenever you are — ask me anything!";
       updateAssistant({ content: finalContent, isStreaming: false }, true);
 
       if (settings.autoSpeak) {
@@ -519,7 +537,7 @@ export default function BuddyWorkspace() {
         const msg = err instanceof Error ? err.message : "Something went wrong";
         updateAssistant(
           {
-            content: `I hit a temporary hiccup: ${msg}. Please retry in a second!`,
+            content: `Local engine notice: ${msg}`,
             isStreaming: false,
           },
           true
@@ -531,26 +549,26 @@ export default function BuddyWorkspace() {
     }
   };
 
-  const handleSaveAstraTurn = useCallback(
+  const handleSaveVoiceTurn = useCallback(
     (userText: string, assistantText: string) => {
       const now = new Date().toISOString();
       const newConv: Conversation = {
         id: crypto.randomUUID(),
         title: `Voice: ${userText.slice(0, 38)}`,
-        persona: "astra",
+        persona: "voice",
         messages: [
           {
             id: crypto.randomUUID(),
             role: "user",
             content: userText,
-            persona: "astra",
+            persona: "voice",
             createdAt: now,
           },
           {
             id: crypto.randomUUID(),
             role: "assistant",
             content: assistantText,
-            persona: "astra",
+            persona: "voice",
             createdAt: now,
           },
         ],
@@ -568,22 +586,22 @@ export default function BuddyWorkspace() {
     icon: React.ReactNode;
     badge?: string;
   }> = [
-    { id: "chat", label: "Omni Chat", icon: <MessageSquare className="h-4 w-4" /> },
+    { id: "chat", label: "Buddy Chat", icon: <MessageSquare className="h-4 w-4" /> },
     {
-      id: "astra",
-      label: "Astra Live Voice",
+      id: "voice",
+      label: "Buddy Voice",
       icon: <Radio className="h-4 w-4" />,
       badge: "Talk",
     },
     {
       id: "image",
-      label: "Image Studio",
+      label: "Image Creator",
       icon: <ImageIcon className="h-4 w-4" />,
-      badge: "Free",
+      badge: "Local",
     },
     {
       id: "video",
-      label: "10s Video Studio",
+      label: "10s Video Creator",
       icon: <Film className="h-4 w-4" />,
       badge: "10s",
     },
@@ -606,7 +624,6 @@ export default function BuddyWorkspace() {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#080a10] text-slate-100">
-      {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
@@ -620,7 +637,7 @@ export default function BuddyWorkspace() {
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Brand Header */}
+        {/* Brand */}
         <div className="flex items-center justify-between border-b border-white/8 px-4 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-fuchsia-500 shadow-lg shadow-indigo-500/25">
@@ -632,11 +649,11 @@ export default function BuddyWorkspace() {
                   Buddy
                 </h1>
                 <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                  Free
+                  Own AI
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Omni AI • Astra • Image • 10s Video
+                100% On-Device • Zero 3rd-Party APIs
               </p>
             </div>
           </div>
@@ -649,7 +666,6 @@ export default function BuddyWorkspace() {
           </button>
         </div>
 
-        {/* New Chat Button */}
         <div className="px-3.5 pt-3.5">
           <button
             type="button"
@@ -661,10 +677,10 @@ export default function BuddyWorkspace() {
           </button>
         </div>
 
-        {/* Studio Navigation */}
+        {/* Navigation */}
         <nav className="mt-4 space-y-1 px-3">
           <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-            Workspaces
+            Buddy Studios
           </p>
           {navItems.map((item) => {
             const active = activeTab === item.id;
@@ -711,7 +727,7 @@ export default function BuddyWorkspace() {
           </p>
           {conversations.length === 0 ? (
             <p className="px-2 py-3 text-xs text-slate-500">
-              Start chatting with Buddy — your history saves here automatically.
+              Start chatting with Buddy — everything stays private on your device.
             </p>
           ) : (
             <div className="space-y-1">
@@ -728,7 +744,7 @@ export default function BuddyWorkspace() {
                     }}
                     className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs transition ${
                       isSelected
-                        ? "bg-indigo-500/15 text-white border border-indigo-400/25"
+                        ? "border border-indigo-400/25 bg-indigo-500/15 text-white"
                         : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
                     }`}
                   >
@@ -748,8 +764,8 @@ export default function BuddyWorkspace() {
           )}
         </div>
 
-        {/* Bottom Cloud & Settings Footer */}
-        <div className="border-t border-white/8 p-3 space-y-2">
+        {/* Bottom Engine & Sync Footer */}
+        <div className="space-y-2 border-t border-white/8 p-3">
           <button
             type="button"
             onClick={() => {
@@ -769,7 +785,7 @@ export default function BuddyWorkspace() {
                   ? user.email
                   : isSupabaseConfigured()
                   ? "Sign in to Cloud Sync"
-                  : "Local Sync • Supabase Ready"}
+                  : "Local Vault • Supabase Ready"}
               </span>
             </span>
           </button>
@@ -783,21 +799,18 @@ export default function BuddyWorkspace() {
             className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs text-slate-400 transition hover:bg-white/[0.05] hover:text-white"
           >
             <span className="flex items-center gap-2">
-              <Sliders className="h-4 w-4" />
-              Free Models & Voice
+              <Cpu className="h-4 w-4 text-sky-400" />
+              Engine & Voice
             </span>
             <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">
-              {settings.provider === "pollinations"
-                ? "Auto Free"
-                : settings.provider.replace("-free", "")}
+              {settings.engineMode === "self-hosted" ? "My Server" : "WebGPU"}
             </span>
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="relative flex flex-1 flex-col overflow-hidden">
-        {/* Top Mobile & Context Header */}
         <header className="flex items-center justify-between border-b border-white/8 bg-[#090c14]/85 px-4 py-3 backdrop-blur-xl sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -811,7 +824,7 @@ export default function BuddyWorkspace() {
 
             {activeTab === "chat" ? (
               <div className="flex items-center gap-2 overflow-x-auto">
-                {PERSONAS.filter((p) => p.id !== "astra").map((p) => {
+                {PERSONAS.filter((p) => p.id !== "voice").map((p) => {
                   const selected = persona === p.id;
                   return (
                     <button
@@ -834,12 +847,12 @@ export default function BuddyWorkspace() {
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Sparkles className="h-4 w-4 text-sky-400" />
                 <span>
-                  {activeTab === "astra"
-                    ? "Astra Live Voice Mode"
+                  {activeTab === "voice"
+                    ? "Buddy Live Voice"
                     : activeTab === "image"
-                    ? "Image Generation Studio"
+                    ? "Buddy Image Creator"
                     : activeTab === "video"
-                    ? "10-Second Video Studio"
+                    ? "Buddy 10-Second Video Creator"
                     : "Media Vault"}
                 </span>
               </div>
@@ -847,26 +860,75 @@ export default function BuddyWorkspace() {
           </div>
 
           <div className="hidden items-center gap-2 sm:flex">
+            {settings.engineMode === "browser-webgpu" && (
+              <button
+                type="button"
+                onClick={handleWarmupBrain}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  brainStatus.state === "ready"
+                    ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                    : brainStatus.state === "loading"
+                    ? "border-indigo-400/35 bg-indigo-500/15 text-indigo-200"
+                    : "border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/10"
+                }`}
+              >
+                {brainStatus.state === "loading" ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Loading Brain {brainStatus.progress}%
+                  </>
+                ) : brainStatus.state === "ready" ? (
+                  <>
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    On-Device Ready
+                  </>
+                ) : (
+                  <>
+                    <Cpu className="h-3.5 w-3.5 text-sky-400" />
+                    Load Local Brain
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setActiveTab("astra")}
+              onClick={() => setActiveTab("voice")}
               className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/20"
             >
               <Radio className="h-3.5 w-3.5" />
-              Talk Live
+              Buddy Voice
             </button>
           </div>
         </header>
 
-        {/* Active Workspace Pane */}
+        {/* Live Neural Weight Load Bar */}
+        {brainStatus.state === "loading" && (
+          <div className="border-b border-indigo-500/20 bg-indigo-950/40 px-6 py-2">
+            <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 text-xs">
+              <span className="truncate text-indigo-200">{brainStatus.text}</span>
+              <span className="shrink-0 font-mono text-sky-300">
+                {brainStatus.progress}%
+              </span>
+            </div>
+            <div className="mx-auto mt-1.5 h-1.5 max-w-4xl overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-400 via-indigo-400 to-fuchsia-400 transition-all duration-300"
+                style={{ width: `${brainStatus.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 overflow-hidden">
-          {activeTab === "astra" ? (
-            <AstraVoiceMode
+          {activeTab === "voice" ? (
+            <BuddyVoiceMode
               settings={settings}
-              onSaveTurnToChat={handleSaveAstraTurn}
+              onBrainStatusChange={setBrainStatus}
+              onSaveTurnToChat={handleSaveVoiceTurn}
             />
           ) : activeTab === "image" ? (
             <ImageStudio
+              settings={settings}
               onAssetCreated={handleAssetCreated}
               recentImages={recentImages}
             />
@@ -882,11 +944,9 @@ export default function BuddyWorkspace() {
               onOpenStudio={(t) => setActiveTab(t)}
             />
           ) : (
-            /* OMNI CHAT VIEW */
             <div className="flex h-full flex-col">
               <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
                 {!activeConversation || activeConversation.messages.length === 0 ? (
-                  /* Welcome Hero */
                   <div className="mx-auto flex h-full max-w-3xl flex-col items-center justify-center py-6 text-center">
                     <div
                       className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl shadow-2xl"
@@ -900,27 +960,41 @@ export default function BuddyWorkspace() {
                       Hello, I’m Buddy
                     </h2>
                     <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-400">
-                      {currentPersona.tagline}. Ask anything across any domain, talk live with{" "}
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("astra")}
-                        className="text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
-                      >
-                        Astra Voice
-                      </button>
-                      , or type <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-fuchsia-200">/image</code> or{" "}
-                      <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-sky-200">/video</code> right here.
+                      {currentPersona.tagline}. Powered by{" "}
+                      <span className="text-sky-300 font-medium">
+                        {settings.engineMode === "self-hosted"
+                          ? `your local server (${settings.selfHostedLlmModel})`
+                          : currentModelSpec.label}
+                      </span>{" "}
+                      — 100% independent, private, with zero third-party AI APIs.
                     </p>
 
-                    {/* Quick Capability Pills */}
                     <div className="mt-6 flex flex-wrap justify-center gap-2">
+                      {settings.engineMode === "browser-webgpu" &&
+                        brainStatus.state !== "ready" && (
+                          <button
+                            type="button"
+                            onClick={handleWarmupBrain}
+                            disabled={brainStatus.state === "loading"}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                          >
+                            {brainStatus.state === "loading" ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Cpu className="h-3.5 w-3.5" />
+                            )}
+                            {brainStatus.state === "loading"
+                              ? `Loading Neural Weights (${brainStatus.progress}%)`
+                              : "Load Buddy On-Device Brain"}
+                          </button>
+                        )}
                       <button
                         type="button"
-                        onClick={() => setActiveTab("astra")}
+                        onClick={() => setActiveTab("voice")}
                         className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/25 bg-cyan-500/10 px-4 py-2 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/20"
                       >
                         <Radio className="h-3.5 w-3.5" />
-                        Live Voice Chat
+                        Talk with Buddy Voice
                       </button>
                       <button
                         type="button"
@@ -928,7 +1002,7 @@ export default function BuddyWorkspace() {
                         className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/25 bg-fuchsia-500/10 px-4 py-2 text-xs font-medium text-fuchsia-200 transition hover:bg-fuchsia-500/20"
                       >
                         <ImageIcon className="h-3.5 w-3.5" />
-                        Create Free Image
+                        Create Local Image
                       </button>
                       <button
                         type="button"
@@ -940,7 +1014,6 @@ export default function BuddyWorkspace() {
                       </button>
                     </div>
 
-                    {/* Persona Starter Cards */}
                     <div className="mt-8 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
                       {currentPersona.starters.map((starter) => (
                         <button
@@ -955,7 +1028,6 @@ export default function BuddyWorkspace() {
                     </div>
                   </div>
                 ) : (
-                  /* Messages Feed */
                   <div className="mx-auto max-w-3xl space-y-6 pb-4">
                     {activeConversation.messages.map((msg) => {
                       const isUser = msg.role === "user";
@@ -987,11 +1059,10 @@ export default function BuddyWorkspace() {
                                   ) : (
                                     <div className="flex items-center gap-2 text-xs text-slate-400">
                                       <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-                                      Buddy is thinking...
+                                      Buddy is thinking on your device...
                                     </div>
                                   )}
 
-                                  {/* Inline Generated Image */}
                                   {msg.mediaType === "image" && msg.mediaUrl && (
                                     <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-black/40">
                                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1013,7 +1084,6 @@ export default function BuddyWorkspace() {
                                     </div>
                                   )}
 
-                                  {/* Inline Generated 10s Video */}
                                   {msg.mediaType === "video" && msg.mediaUrl && (
                                     <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-black">
                                       <video
@@ -1038,7 +1108,6 @@ export default function BuddyWorkspace() {
                                   )}
                                 </div>
 
-                                {/* Message Actions */}
                                 {!msg.isStreaming && msg.content && (
                                   <div className="flex items-center gap-1 px-1">
                                     <button
@@ -1092,7 +1161,7 @@ export default function BuddyWorkspace() {
                 )}
               </div>
 
-              {/* Chat Composer */}
+              {/* Composer */}
               <div className="border-t border-white/8 bg-[#080a10]/90 px-4 py-3.5 backdrop-blur-xl sm:px-8">
                 <div className="mx-auto max-w-3xl">
                   <div className="flex items-end gap-2 rounded-2xl border border-white/12 bg-[#101422] p-2 shadow-xl focus-within:border-indigo-400/50">
@@ -1101,7 +1170,7 @@ export default function BuddyWorkspace() {
                       onClick={toggleDictation}
                       className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
                         isDictating
-                          ? "bg-rose-500 text-white animate-pulse"
+                          ? "animate-pulse bg-rose-500 text-white"
                           : "text-slate-400 hover:bg-white/10 hover:text-cyan-300"
                       }`}
                       title="Voice dictation"
@@ -1150,10 +1219,12 @@ export default function BuddyWorkspace() {
                   </div>
                   <div className="mt-2 flex items-center justify-between px-1 text-[11px] text-slate-500">
                     <span>
-                      Tip: Try <code className="text-fuchsia-300">/image sunset over Mars</code> or{" "}
-                      <code className="text-sky-300">/video cyber dragon flying</code>
+                      Try <code className="text-fuchsia-300">/image aurora forest</code> or{" "}
+                      <code className="text-sky-300">/video neon cyber city</code>
                     </span>
-                    <span className="hidden sm:inline">100% Free Open-Source AI Stack</span>
+                    <span className="hidden sm:inline">
+                      100% On-Device Open-Source Stack • Zero External AI APIs
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1162,7 +1233,6 @@ export default function BuddyWorkspace() {
         </div>
       </main>
 
-      {/* Settings & Supabase Account Modal */}
       <AuthSettingsModal
         open={modalOpen}
         initialTab={modalTab}

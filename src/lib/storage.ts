@@ -1,16 +1,16 @@
 import { getSupabaseBrowserClient } from "./supabase/client";
 import {
+  BuddySettings,
   ChatMessage,
   Conversation,
   DEFAULT_SETTINGS,
-  FreeProviderSettings,
   MediaAsset,
   PersonaId,
 } from "./types";
 
-const CONV_KEY = "buddy_conversations_v1";
-const MEDIA_KEY = "buddy_media_assets_v1";
-const SETTINGS_KEY = "buddy_settings_v1";
+const CONV_KEY = "buddy_conversations_v2";
+const MEDIA_KEY = "buddy_media_assets_v2";
+const SETTINGS_KEY = "buddy_settings_v2";
 
 function safeJsonParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -21,18 +21,18 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
-export function loadSettings(): FreeProviderSettings {
+export function loadSettings(): BuddySettings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   return {
     ...DEFAULT_SETTINGS,
-    ...safeJsonParse<Partial<FreeProviderSettings>>(
+    ...safeJsonParse<Partial<BuddySettings>>(
       localStorage.getItem(SETTINGS_KEY),
       {}
     ),
   };
 }
 
-export function saveSettings(settings: FreeProviderSettings): void {
+export function saveSettings(settings: BuddySettings): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
@@ -44,8 +44,19 @@ export function loadLocalConversations(): Conversation[] {
 
 export function saveLocalConversations(conversations: Conversation[]): void {
   if (typeof window === "undefined") return;
-  // Cap local storage footprint cleanly
-  localStorage.setItem(CONV_KEY, JSON.stringify(conversations.slice(0, 40)));
+  try {
+    localStorage.setItem(CONV_KEY, JSON.stringify(conversations.slice(0, 35)));
+  } catch {
+    // Handle quota gracefully if user generated many inline images
+    const trimmed = conversations.slice(0, 15).map((c) => ({
+      ...c,
+      messages: c.messages.map((m) => ({
+        ...m,
+        mediaUrl: m.mediaUrl?.startsWith("data:") ? undefined : m.mediaUrl,
+      })),
+    }));
+    localStorage.setItem(CONV_KEY, JSON.stringify(trimmed));
+  }
 }
 
 export function loadLocalMediaAssets(): MediaAsset[] {
@@ -55,12 +66,15 @@ export function loadLocalMediaAssets(): MediaAsset[] {
 
 export function saveLocalMediaAssets(assets: MediaAsset[]): void {
   if (typeof window === "undefined") return;
-  // Avoid saving huge ephemeral blob URLs if needed, keep metadata & proxy URLs
-  const persistable = assets.slice(0, 50).map((a) => ({
+  const persistable = assets.slice(0, 24).map((a) => ({
     ...a,
-    url: a.url.startsWith("blob:") ? a.thumbnailUrl || a.url : a.url,
+    url: a.url.startsWith("blob:") ? a.thumbnailUrl || "" : a.url,
   }));
-  localStorage.setItem(MEDIA_KEY, JSON.stringify(persistable));
+  try {
+    localStorage.setItem(MEDIA_KEY, JSON.stringify(persistable));
+  } catch {
+    localStorage.setItem(MEDIA_KEY, JSON.stringify(persistable.slice(0, 8)));
+  }
 }
 
 export async function syncLoadConversations(
@@ -139,28 +153,28 @@ export async function syncUpsertConversation(
       updated_at: conv.updatedAt,
     });
 
-    if (conv.messages.length > 0) {
-      const rows = conv.messages
-        .filter((m) => !m.isStreaming)
-        .map((m) => ({
-          id: m.id,
-          conversation_id: conv.id,
-          user_id: userId,
-          role: m.role,
-          content: m.content,
-          persona: m.persona ?? conv.persona,
-          media_url:
-            m.mediaUrl && !m.mediaUrl.startsWith("blob:") ? m.mediaUrl : null,
-          media_type: m.mediaType ?? null,
-          media_prompt: m.mediaPrompt ?? null,
-          created_at: m.createdAt,
-        }));
-      if (rows.length > 0) {
-        await supabase.from("messages").upsert(rows);
-      }
+    const rows = conv.messages
+      .filter((m) => !m.isStreaming)
+      .map((m) => ({
+        id: m.id,
+        conversation_id: conv.id,
+        user_id: userId,
+        role: m.role,
+        content: m.content,
+        persona: m.persona ?? conv.persona,
+        media_url:
+          m.mediaUrl && !m.mediaUrl.startsWith("blob:") && m.mediaUrl.length < 250000
+            ? m.mediaUrl
+            : null,
+        media_type: m.mediaType ?? null,
+        media_prompt: m.mediaPrompt ?? null,
+        created_at: m.createdAt,
+      }));
+    if (rows.length > 0) {
+      await supabase.from("messages").upsert(rows);
     }
   } catch {
-    // Graceful silent fallback; local storage already holds the data
+    // Local storage already holds data
   }
 }
 
@@ -189,7 +203,7 @@ export async function syncLoadMediaAssets(
       .from("media_assets")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(40);
+      .limit(30);
 
     if (error || !data) return local;
 
@@ -197,7 +211,6 @@ export async function syncLoadMediaAssets(
       id: r.id,
       type: r.type as "image" | "video",
       prompt: r.prompt,
-      enhancedPrompt: r.enhanced_prompt || undefined,
       url: r.url,
       thumbnailUrl: r.thumbnail_url || undefined,
       style: r.style || undefined,
@@ -227,10 +240,9 @@ export async function syncSaveMediaAsset(
       user_id: userId,
       type: asset.type,
       prompt: asset.prompt,
-      enhanced_prompt: asset.enhancedPrompt ?? null,
       url: asset.url.startsWith("blob:")
-        ? asset.thumbnailUrl || asset.scenes?.[0]?.imageUrl || ""
-        : asset.url,
+        ? asset.thumbnailUrl || ""
+        : asset.url.slice(0, 250000),
       thumbnail_url: asset.thumbnailUrl ?? null,
       style: asset.style ?? null,
       aspect_ratio: asset.aspectRatio,

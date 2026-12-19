@@ -3,66 +3,27 @@
 import React, { useEffect, useState } from "react";
 import {
   X,
-  Sliders,
+  Cpu,
   Cloud,
   CheckCircle2,
   LogOut,
   ShieldCheck,
-  Sparkles,
   Loader2,
+  Server,
 } from "lucide-react";
-import { FreeProviderId, FreeProviderSettings } from "@/lib/types";
+import { BuddySettings } from "@/lib/types";
+import { LOCAL_MODELS, hasWebGPUSupport } from "@/lib/buddyBrain";
 import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 interface AuthSettingsModalProps {
   open: boolean;
   initialTab?: "settings" | "account";
-  settings: FreeProviderSettings;
+  settings: BuddySettings;
   userEmail: string | null;
   onClose: () => void;
-  onSaveSettings: (next: FreeProviderSettings) => void;
+  onSaveSettings: (next: BuddySettings) => void;
   onAuthChange: (user: { id: string; email: string } | null) => void;
 }
-
-const FREE_PROVIDERS: Array<{
-  id: FreeProviderId;
-  name: string;
-  badge: string;
-  desc: string;
-  keyField?: "geminiApiKey" | "groqApiKey" | "openrouterApiKey";
-  keyUrl?: string;
-}> = [
-  {
-    id: "pollinations",
-    name: "Buddy Free Default (Pollinations Open AI)",
-    badge: "Zero Key • Free",
-    desc: "Works immediately with no account, no API key, and no payment.",
-  },
-  {
-    id: "gemini-free",
-    name: "Google Gemini 2.5 Flash (Free Tier)",
-    badge: "Free Key",
-    desc: "Optional free key from Google AI Studio (no credit card required).",
-    keyField: "geminiApiKey",
-    keyUrl: "https://aistudio.google.com/apikey",
-  },
-  {
-    id: "groq-free",
-    name: "Groq Llama 3.3 70B (Free Tier)",
-    badge: "Free Key",
-    desc: "Ultra-fast open-source Llama 3.3 inference on Groq's free developer tier.",
-    keyField: "groqApiKey",
-    keyUrl: "https://console.groq.com/keys",
-  },
-  {
-    id: "openrouter-free",
-    name: "OpenRouter Free Open Models",
-    badge: "Free Key",
-    desc: "Access free open-weight Llama 3.3 (:free) models via OpenRouter.",
-    keyField: "openrouterApiKey",
-    keyUrl: "https://openrouter.ai/keys",
-  },
-];
 
 export default function AuthSettingsModal({
   open,
@@ -74,7 +35,7 @@ export default function AuthSettingsModal({
   onAuthChange,
 }: AuthSettingsModalProps) {
   const [tab, setTab] = useState<"settings" | "account">(initialTab);
-  const [draft, setDraft] = useState<FreeProviderSettings>(settings);
+  const [draft, setDraft] = useState<BuddySettings>(settings);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -94,6 +55,7 @@ export default function AuthSettingsModal({
   if (!open) return null;
 
   const supabaseReady = isSupabaseConfigured();
+  const webGpuAvailable = hasWebGPUSupport();
 
   const handleSave = () => {
     onSaveSettings(draft);
@@ -118,9 +80,9 @@ export default function AuthSettingsModal({
         if (error) throw error;
         if (data.user && data.session) {
           onAuthChange({ id: data.user.id, email: data.user.email || email });
-          setAuthMessage("Account created & synced with Supabase Cloud!");
+          setAuthMessage("Account created & synced with Supabase!");
         } else {
-          setAuthMessage("Check your email inbox to confirm your Supabase account.");
+          setAuthMessage("Check your inbox to confirm your Supabase account.");
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -130,7 +92,7 @@ export default function AuthSettingsModal({
         if (error) throw error;
         if (data.user) {
           onAuthChange({ id: data.user.id, email: data.user.email || email });
-          setAuthMessage("Signed in! Your chats & media are syncing across devices.");
+          setAuthMessage("Signed in! Your chats & media sync across devices.");
         }
       }
     } catch (err) {
@@ -145,7 +107,7 @@ export default function AuthSettingsModal({
     if (!supabase) return;
     await supabase.auth.signOut();
     onAuthChange(null);
-    setAuthMessage("Signed out. Switched to local browser storage.");
+    setAuthMessage("Signed out. Using local device storage.");
   };
 
   return (
@@ -163,8 +125,8 @@ export default function AuthSettingsModal({
                   : "text-slate-400 hover:bg-white/5 hover:text-white"
               }`}
             >
-              <Sliders className="h-3.5 w-3.5" />
-              Free AI & Voice
+              <Cpu className="h-3.5 w-3.5" />
+              Buddy Local Engine
             </button>
             <button
               type="button"
@@ -176,7 +138,7 @@ export default function AuthSettingsModal({
               }`}
             >
               <Cloud className="h-3.5 w-3.5" />
-              Supabase Cloud Sync
+              Supabase Sync
             </button>
           </div>
           <button
@@ -193,80 +155,143 @@ export default function AuthSettingsModal({
           {tab === "settings" ? (
             <div className="space-y-5">
               <div className="flex items-center gap-2.5 rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-                <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>
-                  <strong>100% Free Edition:</strong> No subscriptions, no paywalls, no credit card required.
+                  <strong>100% Independent & Self-Owned:</strong> Zero third-party AI APIs, zero keys, zero subscriptions. Runs open-source weights right on your own hardware.
                 </span>
               </div>
 
-              <div className="space-y-2.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Free Chat Engine
-                </label>
-                {FREE_PROVIDERS.map((p) => {
-                  const selected = draft.provider === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => setDraft({ ...draft, provider: p.id })}
-                      className={`cursor-pointer rounded-xl border p-3.5 transition ${
-                        selected
-                          ? "border-indigo-400/60 bg-indigo-500/10"
-                          : "border-white/10 bg-white/[0.02] hover:border-white/20"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-white">{p.name}</span>
-                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
-                          {p.badge}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-400">{p.desc}</p>
+              {/* Engine Mode Selector */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, engineMode: "browser-webgpu" })}
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition ${
+                    draft.engineMode === "browser-webgpu"
+                      ? "border-indigo-400/60 bg-indigo-500/15 text-white"
+                      : "border-white/10 bg-white/[0.02] text-slate-400 hover:border-white/20"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Cpu className="h-4 w-4 text-sky-400" />
+                    On-Device WebGPU
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {webGpuAvailable
+                      ? "WebGPU Ready — runs open-source models right in your browser"
+                      : "Needs Chrome/Edge WebGPU support"}
+                  </span>
+                </button>
 
-                      {selected && p.keyField && (
-                        <div
-                          className="mt-3 space-y-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-slate-300">Free API Key (stored locally in your browser)</span>
-                            {p.keyUrl && (
-                              <a
-                                href={p.keyUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-sky-400 underline"
-                              >
-                                Get free key ↗
-                              </a>
-                            )}
-                          </div>
-                          <input
-                            type="password"
-                            value={draft[p.keyField]}
-                            onChange={(e) =>
-                              setDraft({ ...draft, [p.keyField!]: e.target.value })
-                            }
-                            placeholder="Paste your free-tier key (optional)"
-                            className="w-full rounded-lg border border-white/15 bg-[#090c15] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => setDraft({ ...draft, engineMode: "self-hosted" })}
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition ${
+                    draft.engineMode === "self-hosted"
+                      ? "border-indigo-400/60 bg-indigo-500/15 text-white"
+                      : "border-white/10 bg-white/[0.02] text-slate-400 hover:border-white/20"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Server className="h-4 w-4 text-fuchsia-400" />
+                    My Local Server
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Connect your own Ollama, llama.cpp, or local Stable Diffusion
+                  </span>
+                </button>
               </div>
+
+              {draft.engineMode === "browser-webgpu" ? (
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Choose Open-Source On-Device Model
+                  </label>
+                  {LOCAL_MODELS.map((m) => {
+                    const selected = draft.localModelId === m.id;
+                    return (
+                      <div
+                        key={m.id}
+                        onClick={() => setDraft({ ...draft, localModelId: m.id })}
+                        className={`cursor-pointer rounded-xl border p-3 transition ${
+                          selected
+                            ? "border-indigo-400/60 bg-indigo-500/12"
+                            : "border-white/10 bg-white/[0.02] hover:border-white/20"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-white">{m.label}</span>
+                          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-cyan-200">
+                            {m.sizeNote}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">{m.desc}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Your Own Local Endpoints (No Third Parties)
+                  </h3>
+                  <div className="space-y-2">
+                    <label className="block text-[11px] text-slate-300">
+                      Local LLM Endpoint (e.g. Ollama / llama.cpp)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.selfHostedLlmUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, selfHostedLlmUrl: e.target.value })
+                      }
+                      placeholder="http://localhost:11434/v1/chat/completions"
+                      className="w-full rounded-lg border border-white/15 bg-[#090c15] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-[11px] text-slate-300">
+                      Local Model Name
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.selfHostedLlmModel}
+                      onChange={(e) =>
+                        setDraft({ ...draft, selfHostedLlmModel: e.target.value })
+                      }
+                      placeholder="llama3.2 / qwen2.5 / mistral"
+                      className="w-full rounded-lg border border-white/15 bg-[#090c15] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-[11px] text-slate-300">
+                      Optional Local Stable Diffusion WebUI URL (for GPU images)
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.selfHostedSdUrl}
+                      onChange={(e) =>
+                        setDraft({ ...draft, selfHostedSdUrl: e.target.value })
+                      }
+                      placeholder="http://127.0.0.1:7860 (leave empty for Buddy built-in engine)"
+                      className="w-full rounded-lg border border-white/15 bg-[#090c15] px-3 py-2 text-xs text-white focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Voice Controls */}
               <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Voice & Speech Settings
+                  Buddy Voice Settings
                 </h3>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="flex justify-between text-xs text-slate-300">
                       <span>Voice Speed</span>
-                      <span className="font-mono text-sky-300">{draft.voiceRate.toFixed(1)}x</span>
+                      <span className="font-mono text-sky-300">
+                        {draft.voiceRate.toFixed(1)}x
+                      </span>
                     </label>
                     <input
                       type="range"
@@ -283,7 +308,9 @@ export default function AuthSettingsModal({
                   <div>
                     <label className="flex justify-between text-xs text-slate-300">
                       <span>Voice Pitch</span>
-                      <span className="font-mono text-sky-300">{draft.voicePitch.toFixed(1)}</span>
+                      <span className="font-mono text-sky-300">
+                        {draft.voicePitch.toFixed(1)}
+                      </span>
                     </label>
                     <input
                       type="range"
@@ -307,7 +334,7 @@ export default function AuthSettingsModal({
                     }
                     className="h-4 w-4 rounded border-white/20 accent-indigo-500"
                   />
-                  Automatically read aloud Buddy’s chat replies
+                  Automatically speak Buddy’s replies out loud
                 </label>
               </div>
 
@@ -324,7 +351,7 @@ export default function AuthSettingsModal({
                   onClick={handleSave}
                   className="rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-5 py-2 text-xs font-semibold text-white hover:brightness-110"
                 >
-                  Save Settings
+                  Save Engine Settings
                 </button>
               </div>
             </div>
@@ -342,7 +369,7 @@ export default function AuthSettingsModal({
                     </div>
                   </div>
                   <p className="text-xs text-slate-300">
-                    Your conversations and generated media metadata sync securely with Postgres Row Level Security (RLS).
+                    Your conversations and creations sync securely with Postgres Row Level Security (RLS).
                   </p>
                   <button
                     type="button"
@@ -357,7 +384,7 @@ export default function AuthSettingsModal({
                 <form onSubmit={handleAuthSubmit} className="space-y-4">
                   <div className="flex items-center gap-2 text-xs text-slate-300">
                     <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                    <span>Sign in with your Supabase account to sync chats & gallery across devices.</span>
+                    <span>Sign in to sync your Buddy conversations & media across devices.</span>
                   </div>
                   <div className="space-y-2.5">
                     <input
@@ -394,7 +421,7 @@ export default function AuthSettingsModal({
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
                     {authLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {authMode === "signin" ? "Sign In to Cloud Sync" : "Create Free Account"}
+                    {authMode === "signin" ? "Sign In" : "Create Account"}
                   </button>
                   <button
                     type="button"
@@ -411,15 +438,15 @@ export default function AuthSettingsModal({
               ) : (
                 <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-xs text-slate-300">
                   <p className="text-sm font-semibold text-white">
-                    Local Storage Active — Connect Free Supabase Anytime
+                    Local Device Storage Active — Connect Supabase Anytime
                   </p>
                   <p className="leading-relaxed text-slate-400">
-                    Buddy is already saving all your conversations and creations locally in your browser. To enable cross-device Supabase Auth & Postgres cloud sync:
+                    All your Buddy chats and creations stay saved locally in your browser. To enable cross-device Supabase Auth & Postgres cloud sync:
                   </p>
                   <ol className="list-decimal space-y-1.5 pl-4 text-slate-300">
                     <li>Create a free project at <span className="text-emerald-300">supabase.com</span>.</li>
-                    <li>Run the included SQL migration (<code className="text-sky-300">supabase/migrations/20261219000000_init_buddy.sql</code>) in the Supabase SQL Editor.</li>
-                    <li>Add <code className="text-sky-300">NEXT_PUBLIC_SUPABASE_URL</code> and <code className="text-sky-300">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in your Vercel Project Settings → Environment Variables, then redeploy.</li>
+                    <li>Run <code className="text-sky-300">supabase/migrations/20261219000000_init_buddy.sql</code> in the SQL Editor.</li>
+                    <li>Add <code className="text-sky-300">NEXT_PUBLIC_SUPABASE_URL</code> and <code className="text-sky-300">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in Vercel Environment Variables and redeploy.</li>
                   </ol>
                 </div>
               )}
