@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Buddy — Your Independent Personal AI Assistant, Voice, Image & 10s Video Studio",
+  title: "Buddy — Personal AI Assistant",
   description:
-    "100% self-contained personal AI assistant running open-source neural models directly on your device — with voice chat, creative image synthesis, and 10-second HD video generation.",
+    "Simple, clean conversational AI assistant with natural patient voice conversation.",
   manifest: "/manifest.json",
   icons: {
     icon: "/icon.svg",
@@ -32,7 +32,7 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#080a10] text-slate-100 font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
+      <body className="min-h-full bg-[#212121] text-[#ececec] font-sans">
         {children}
       </body>
     </html>

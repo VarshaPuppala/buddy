@@ -1,95 +1,130 @@
-export type PersonaId =
-  | "buddy"
+export type PersonalityId =
+  | "friendly"
+  | "professional"
+  | "witty"
   | "teacher"
-  | "writer"
-  | "coder"
-  | "analyst"
-  | "voice";
+  | "concise";
 
-export type EngineMode = "browser-webgpu" | "self-hosted";
+export type AnswerLength = "short" | "balanced" | "detailed";
+export type ReadAloudMode = "when_speaking" | "always" | "never";
+export type ThemeMode = "dark" | "light";
 
-export type LocalModelId =
-  | "SmolLM2-360M-Instruct-q4f16_1-MLC"
-  | "Llama-3.2-1B-Instruct-q4f16_1-MLC"
-  | "Qwen2.5-1.5B-Instruct-q4f16_1-MLC"
-  | "Llama-3.2-3B-Instruct-q4f16_1-MLC"
-  | "Qwen2.5-3B-Instruct-q4f16_1-MLC";
-
-export type ActiveTab = "chat" | "voice" | "image" | "video" | "gallery";
-
-export interface Persona {
-  id: PersonaId;
-  name: string;
-  tagline: string;
-  badge: string;
-  accentFrom: string;
-  accentTo: string;
-  systemPrompt: string;
-  starters: string[];
+export interface WeatherCardData {
+  kind: "weather";
+  location: string;
+  tempC: string;
+  tempF: string;
+  feelsLikeC: string;
+  condition: string;
+  humidity: string;
+  windKmph: string;
 }
 
-export interface ChatMessage {
+export interface PhotoCardItem {
+  title: string;
+  imageUrl: string;
+  pageUrl: string;
+}
+
+export interface PhotosCardData {
+  kind: "photos";
+  query: string;
+  photos: PhotoCardItem[];
+}
+
+export interface ReminderCardData {
+  kind: "reminder";
+  id: string;
+  label: string;
+  minutes: number;
+  triggerAt: number;
+}
+
+export interface LinkCardData {
+  kind: "link";
+  title: string;
+  subtitle: string;
+  url: string;
+}
+
+export type RichCard =
+  | WeatherCardData
+  | PhotosCardData
+  | ReminderCardData
+  | LinkCardData;
+
+export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  imageDataUrl?: string;
+  cards?: RichCard[];
   createdAt: string;
-  persona?: PersonaId;
-  mediaUrl?: string;
-  mediaType?: "image" | "video";
-  mediaPrompt?: string;
-  isStreaming?: boolean;
 }
 
-export interface Conversation {
+export interface ChatThread {
   id: string;
   title: string;
-  persona: PersonaId;
-  messages: ChatMessage[];
-  createdAt: string;
+  messages: Message[];
   updatedAt: string;
 }
 
-export interface VideoScene {
-  index: number;
-  title: string;
-  caption: string;
-  motion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right";
-  biome: string;
-  timeOfDay: string;
-  previewUrl?: string;
-}
-
-export interface MediaAsset {
+export interface ActiveReminder {
   id: string;
-  type: "image" | "video";
-  prompt: string;
-  url: string;
-  thumbnailUrl?: string;
-  style?: string;
-  aspectRatio: "1:1" | "16:9" | "9:16" | "4:3";
-  durationSeconds?: number;
-  createdAt: string;
-  scenes?: VideoScene[];
+  label: string;
+  triggerAt: number;
+  fired: boolean;
 }
 
 export interface BuddySettings {
-  engineMode: EngineMode;
-  localModelId: LocalModelId;
-  selfHostedLlmUrl: string;
-  selfHostedLlmModel: string;
-  selfHostedSdUrl: string;
+  personality: PersonalityId;
+  answerLength: AnswerLength;
+  language: string;
+  voiceURI: string;
   voiceRate: number;
   voicePitch: number;
-  autoSpeak: boolean;
+  readAloud: ReadAloudMode;
+  handsFree: boolean;
+  autoInterrupt: boolean;
+  silenceSeconds: number;
+  theme: ThemeMode;
+  reduceMotion: boolean;
+  apiKey: string;
 }
 
 export const DEFAULT_SETTINGS: BuddySettings = {
-  engineMode: "browser-webgpu",
-  localModelId: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-  selfHostedLlmUrl: "http://localhost:8000/v1/chat/completions",
-  selfHostedLlmModel: "Qwen/Qwen2.5-1.5B-Instruct",
-  selfHostedSdUrl: "http://localhost:8000",
-  voiceRate: 1.0,
+  personality: "friendly",
+  answerLength: "balanced",
+  language: "en-US",
+  voiceURI: "",
+  voiceRate: 1.05,
   voicePitch: 1.0,
-  autoSpeak: false,
+  readAloud: "when_speaking",
+  handsFree: true,
+  autoInterrupt: true,
+  silenceSeconds: 1.8,
+  theme: "dark",
+  reduceMotion: false,
+  apiKey: "",
 };
+
+export const LANGUAGES: Array<{ code: string; label: string }> = [
+  { code: "en-US", label: "English (US)" },
+  { code: "en-IN", label: "English (India)" },
+  { code: "en-GB", label: "English (UK)" },
+  { code: "te-IN", label: "Telugu (తెలుగు)" },
+  { code: "hi-IN", label: "Hindi (हिन्दी)" },
+  { code: "ta-IN", label: "Tamil (தமிழ்)" },
+  { code: "kn-IN", label: "Kannada (ಕನ್ನಡ)" },
+  { code: "mr-IN", label: "Marathi (मराठी)" },
+  { code: "bn-IN", label: "Bengali (বাংলা)" },
+  { code: "es-ES", label: "Spanish" },
+  { code: "fr-FR", label: "French" },
+  { code: "de-DE", label: "German" },
+  { code: "it-IT", label: "Italian" },
+  { code: "pt-BR", label: "Portuguese (BR)" },
+  { code: "ja-JP", label: "Japanese" },
+  { code: "ko-KR", label: "Korean" },
+  { code: "zh-CN", label: "Chinese" },
+  { code: "ar-SA", label: "Arabic" },
+];

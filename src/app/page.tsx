@@ -1,5 +1,5 @@
-import BuddyWorkspace from "@/components/BuddyWorkspace";
+import BuddyApp from "@/components/BuddyApp";
 
 export default function HomePage() {
-  return <BuddyWorkspace />;
+  return <BuddyApp />;
 }
