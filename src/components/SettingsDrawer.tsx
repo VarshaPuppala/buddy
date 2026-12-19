@@ -23,7 +23,7 @@ import {
 interface SettingsDrawerProps {
   open: boolean;
   settings: BuddySettings;
-  healthInfo: { status: string; engine: string; tools: string } | null;
+  healthInfo: { status: string; configured?: boolean; model?: string; tools: string } | null;
   onChange: (next: BuddySettings) => void;
   onExportChats: () => void;
   onDeleteAllChats: () => void;
@@ -485,9 +485,9 @@ export default function SettingsDrawer({
               <div className="flex items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-[11px] text-emerald-300">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  Server {healthInfo.status}
+                  Server {healthInfo.status} ({healthInfo.configured || settings.apiKey ? "Gemini/AI ready" : "add key for full AI"})
                 </span>
-                <span className="font-mono opacity-80">{healthInfo.tools}</span>
+                <span className="font-mono opacity-80">{healthInfo.model || healthInfo.tools}</span>
               </div>
             )}
           </section>

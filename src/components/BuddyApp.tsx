@@ -152,7 +152,8 @@ export default function BuddyApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [healthInfo, setHealthInfo] = useState<{
     status: string;
-    engine: string;
+    configured?: boolean;
+    model?: string;
     tools: string;
   } | null>(null);
 
@@ -1156,6 +1157,16 @@ export default function BuddyApp() {
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               {isStreaming ? statusLabel || "Thinking…" : "Ready"}
             </span>
+
+            {healthInfo && !healthInfo.configured && !settings.apiKey && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="hidden items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/20 sm:inline-flex"
+              >
+                Add free Gemini key for full memory
+              </button>
+            )}
 
             {activePendingReminders.length > 0 && (
               <span className="hidden items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-400 sm:inline-flex">

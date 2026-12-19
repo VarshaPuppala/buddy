@@ -44,7 +44,8 @@ function buildSystemPrompt(opts: {
     : "Use clean formatting (headings, bullets, fenced code blocks) when it improves clarity.";
 
   return [
-    "You are Buddy, an intelligent, dependable personal voice and chat assistant with deep knowledge across every field in the world.",
+    "You are Buddy, an intelligent, warm, dependable personal voice and chat assistant with full conversation memory and deep knowledge across every topic.",
+    "Always remember details the user shares earlier in the conversation (such as their name, preferences, or goals).",
     PERSONALITY_PROMPTS[opts.personality] || PERSONALITY_PROMPTS.friendly,
     LENGTH_PROMPTS[opts.answerLength] || LENGTH_PROMPTS.balanced,
     `Respond in ${langLabel}.`,
@@ -56,13 +57,50 @@ function buildSystemPrompt(opts: {
     .join("\n");
 }
 
+function extractRememberedName(messages: IncomingMsg[]): string | null {
+  const userMsgs = messages.filter((m) => m.role === "user");
+  for (let i = userMsgs.length - 1; i >= 0; i--) {
+    const txt = userMsgs[i].content.trim();
+    const m = txt.match(
+      /(?:my name is|i am|i'm|im|call me)\s+([a-zA-Z]{2,24})\b/i
+    );
+    if (m) {
+      const candidate = m[1];
+      const stopWords = new Set([
+        "from",
+        "good",
+        "fine",
+        "great",
+        "happy",
+        "sad",
+        "tired",
+        "ready",
+        "here",
+        "going",
+        "looking",
+        "trying",
+        "asking",
+        "talking",
+        "doing",
+        "sorry",
+        "sure",
+        "very",
+        "not",
+        "just",
+      ]);
+      if (!stopWords.has(candidate.toLowerCase())) {
+        return candidate.charAt(0).toUpperCase() + candidate.slice(1).toLowerCase();
+      }
+    }
+  }
+  return null;
+}
+
 function safeEvalArithmetic(expr: string): number | null {
-  // Only allow digits, whitespace, + - * / ( ) .
   const cleaned = expr.replace(/×/g, "*").replace(/÷/g, "/").trim();
   if (!/^[\d\s+\-*/().]+$/.test(cleaned) || !/\d/.test(cleaned)) return null;
   if (!/[+\-*/]/.test(cleaned)) return null;
 
-  // Recursive descent parser (zero eval/Function)
   let pos = 0;
   const skipWs = () => {
     while (pos < cleaned.length && cleaned[pos] === " ") pos++;
@@ -126,15 +164,26 @@ function safeEvalArithmetic(expr: string): number | null {
   return pos === cleaned.length && result !== null ? result : null;
 }
 
-function buildInstantLocalAnswer(
-  text: string,
+function buildSmartNoKeyReply(
+  messages: IncomingMsg[],
+  latestText: string,
   localDateStr: string,
   localTimeStr: string,
   localDayStr: string
 ): string | null {
-  const lower = text.toLowerCase().trim();
-  const parts: string[] = [];
+  const lower = latestText.toLowerCase().trim();
+  const rememberedName = extractRememberedName(messages);
+  const introducedNow = /\b(?:my name is|i am|i'm|im|call me)\s+([a-zA-Z]{2,24})\b/i.test(latestText);
+  const asksMyName = /\b(?:what(?:'s| is)\s*my\s*name|who\s*am\s*i|tell\s*me\s*what\s*(?:is\s*)?my\s*name|do\s*you\s*(?:remember|know)\s*my\s*name)\b/i.test(lower);
 
+  if (asksMyName) {
+    if (rememberedName) {
+      return `Your name is ${rememberedName}!`;
+    }
+    return "You haven't told me your name yet — what should I call you?";
+  }
+
+  const parts: string[] = [];
   const hasGreeting = /\b(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(lower);
   const asksHowAreYou = /\bhow are you|how's it going|how r u|how are u\b/.test(lower);
   const asksDate = /\b(today'?s? date|what(?:'s| is) the date|current date|what date)\b/.test(lower);
@@ -142,51 +191,37 @@ function buildInstantLocalAnswer(
   const asksTime = /\b(what(?:'s| is) the time|current time|time right now|what time)\b/.test(lower);
   const asksWho = /\b(who are you|what is your name|what's your name)\b/.test(lower);
   const asksThanks = /\b(thank you|thanks|thx)\b/.test(lower);
-  const asksJoke = /\b(tell me a joke|make me laugh|say a joke)\b/.test(lower);
 
-  if (asksHowAreYou) {
-    parts.push("I'm doing great, thanks for asking!");
-  } else if (hasGreeting && (asksDate || asksDay || asksTime)) {
-    parts.push("Hey! Doing great.");
+  if (introducedNow && rememberedName && lower.split(/\s+/).length <= 6) {
+    return `Nice to meet you, ${rememberedName}! How can I help you today?`;
   }
 
-  if (asksDate && asksDay) {
-    parts.push(`Today is ${localDateStr}.`);
-  } else if (asksDate) {
-    parts.push(`Today's date is ${localDateStr}.`);
-  } else if (asksDay) {
-    parts.push(`Today is ${localDayStr}.`);
+  if (asksHowAreYou) parts.push("I'm doing great, thanks for asking!");
+  else if (hasGreeting && (asksDate || asksDay || asksTime)) {
+    parts.push(rememberedName ? `Hey ${rememberedName}! Doing great.` : "Hey! Doing great.");
   }
 
-  if (asksTime) {
-    parts.push(`The current time is ${localTimeStr}.`);
-  }
+  if (asksDate && asksDay) parts.push(`Today is ${localDateStr}.`);
+  else if (asksDate) parts.push(`Today's date is ${localDateStr}.`);
+  else if (asksDay) parts.push(`Today is ${localDayStr}.`);
+  if (asksTime) parts.push(`The current time is ${localTimeStr}.`);
 
-  if (parts.length > 0) {
-    return parts.join(" ");
-  }
+  if (parts.length > 0) return parts.join(" ");
 
-  // Pure short greeting (only when user didn't ask an extra topic question)
-  const wordCount = lower.split(/\s+/).filter(Boolean).length;
-  if (hasGreeting && wordCount <= 5) {
-    return "Hey! Good to hear from you. What can I help you with today?";
+  if (hasGreeting && lower.split(/\s+/).length <= 5) {
+    return rememberedName
+      ? `Hey ${rememberedName}! Good to hear from you. What can I help you with?`
+      : "Hey! Good to hear from you. What can I help you with today?";
   }
   if (asksWho) {
-    return "I'm Buddy, your personal voice and chat assistant. Ask me anything, check the weather, search for photos, or set a reminder.";
+    return "I'm Buddy, your personal voice and chat assistant.";
   }
-  if (asksThanks && wordCount <= 5) {
-    return "Anytime! Let me know if you need anything else.";
-  }
-  if (asksJoke) {
-    const jokes = [
-      "Why do programmers prefer dark mode? Because light attracts bugs.",
-      "Why did the computer go to the doctor? Because it caught a virus and kept freezing up.",
-      "I told my laptop I needed a break, and now it won't stop sending me Kit-Kat ads.",
-    ];
-    return jokes[Math.floor(Date.now() / 1000) % jokes.length];
+  if (asksThanks && lower.split(/\s+/).length <= 5) {
+    return rememberedName
+      ? `Anytime, ${rememberedName}!`
+      : "Anytime! Let me know if you need anything else.";
   }
 
-  // Simple math question like "what is 25 * 48"
   const mathMatch = lower.match(/^(?:what(?:'s| is)\s+|calculate\s+|solve\s+)?([\d\s+\-*/().×÷]+)[?=]*$/);
   if (mathMatch) {
     const val = safeEvalArithmetic(mathMatch[1]);
@@ -261,13 +296,21 @@ async function fetchWikipediaPhotos(query: string): Promise<RichCard | null> {
 }
 
 async function fetchWikipediaAnswer(rawQuery: string): Promise<string | null> {
+  // Never run Wikipedia lookup on personal/conversational queries
+  if (/\b(my|your|me|mine|i|i'm|im|you|we|us|our|name|how are|hello|hi|hey)\b/i.test(rawQuery)) {
+    return null;
+  }
+  const topicMatch = rawQuery.match(
+    /^(?:please\s+)?(?:explain|tell me about|what (?:is|are|was|were)|who (?:is|are|was|were)|define|describe)\s+(?:a |an |the )?(.+)/i
+  );
+  if (!topicMatch) return null;
+
   try {
-    const cleaned = rawQuery
-      .replace(/^(?:please\s+)?(?:explain|tell me about|what (?:is|are|was|were)|who (?:is|are|was|were)|define|describe)\s+(?:a |an |the )?/i, "")
+    const cleaned = topicMatch[1]
       .replace(/\s+(?:like i(?:'m| am)\s+\d+|in simple (?:words|terms)|briefly|please)[?!.]*$/i, "")
       .replace(/[?!.]+$/, "")
       .trim();
-    if (cleaned.length < 2) return null;
+    if (cleaned.length < 3) return null;
 
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       cleaned
@@ -290,7 +333,6 @@ async function fetchWikipediaAnswer(rawQuery: string): Promise<string | null> {
     const extract = String(sumData?.extract || "").trim();
     if (!extract) return null;
 
-    // Keep concise & readable for voice
     const sentences = extract.match(/[^.!?]+[.!?]+/g) || [extract];
     return sentences.slice(0, 3).join(" ").trim();
   } catch {
@@ -299,6 +341,7 @@ async function fetchWikipediaAnswer(rawQuery: string): Promise<string | null> {
 }
 
 async function fetchWebSummary(query: string): Promise<string> {
+  if (/\b(my name|who am i|your name)\b/i.test(query)) return "";
   try {
     const res = await fetch(
       `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
@@ -326,7 +369,6 @@ async function detectAndRunTools(
   const cards: RichCard[] = [];
   const contextLines: string[] = [];
 
-  // 1. Weather detection
   const weatherMatch = text.match(
     /weather\s+(?:in|at|for|of)\s+([a-zA-Z\s,.-]{2,40}?)(?:\s+(?:right now|today|now|please))?[?!.]*$/i
   );
@@ -342,7 +384,6 @@ async function detectAndRunTools(
     }
   }
 
-  // 2. Reminder detection
   const remMatch = text.match(
     /remind\s+me\s+(?:in\s+)?(\d+)\s*(min(?:ute)?s?|sec(?:ond)?s?|hours?)\s+(?:to\s+)?(.+)/i
   );
@@ -369,7 +410,6 @@ async function detectAndRunTools(
     return { cards, context: contextLines.join("\n"), statusLabel: "Setting reminder…" };
   }
 
-  // 3. Photo search detection
   const photoMatch = text.match(
     /(?:show\s+me\s+|find\s+|get\s+)?(?:photos?|pictures?|images?)\s+(?:of|from|about)\s+(.+)/i
   );
@@ -378,14 +418,11 @@ async function detectAndRunTools(
     const photoCard = await fetchWikipediaPhotos(q);
     if (photoCard && photoCard.kind === "photos") {
       cards.push(photoCard);
-      contextLines.push(
-        `Here are ${photoCard.photos.length} photos of ${q}.`
-      );
+      contextLines.push(`Here are ${photoCard.photos.length} photos of ${q}.`);
       return { cards, context: contextLines.join("\n"), statusLabel: `Finding photos of ${q}…` };
     }
   }
 
-  // 4. Play on YouTube detection
   const ytMatch = text.match(/play\s+(.+?)\s+on\s+youtube/i);
   if (ytMatch) {
     const query = ytMatch[1].trim();
@@ -396,18 +433,13 @@ async function detectAndRunTools(
       subtitle: "Open YouTube search results in a new tab",
       url: ytUrl,
     });
-    contextLines.push(
-      `Sure! I prepared a YouTube link for "${query}" right above.`
-    );
+    contextLines.push(`Sure! I prepared a YouTube link for "${query}" right above.`);
     return { cards, context: contextLines.join("\n"), statusLabel: "Preparing YouTube link…" };
   }
 
-  // 5. Web search / latest info context
-  if (/latest|news|who is|what is|search the web|current/i.test(text)) {
+  if (/\b(latest|news|search the web|current)\b/i.test(text)) {
     const webCtx = await fetchWebSummary(text);
-    if (webCtx) {
-      contextLines.push(webCtx);
-    }
+    if (webCtx) contextLines.push(webCtx);
   }
 
   return { cards, context: contextLines.join("\n") };
@@ -421,10 +453,7 @@ function emitEvent(
   controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
 }
 
-function emitChunkedText(
-  text: string,
-  onDelta: (chunk: string) => void
-) {
+function emitChunkedText(text: string, onDelta: (chunk: string) => void) {
   for (let i = 0; i < text.length; i += 24) {
     onDelta(text.slice(i, i + 24));
   }
@@ -448,7 +477,7 @@ async function streamFromOpenAICompat(
       model,
       messages: [
         { role: "system", content: systemPrompt },
-        ...messages.slice(-16).map((m) => ({ role: m.role, content: m.content })),
+        ...messages.slice(-20).map((m) => ({ role: m.role, content: m.content })),
       ],
       stream: true,
       temperature: 0.7,
@@ -485,16 +514,20 @@ async function streamFromOpenAICompat(
   }
 }
 
+// Same architecture as Nani: Google Gemini streaming with model fallback
 async function streamFromGemini(
   apiKey: string,
   systemPrompt: string,
   messages: IncomingMsg[],
   onDelta: (chunk: string) => void
 ) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=${encodeURIComponent(
-    apiKey
-  )}`;
-  const contents = messages.slice(-16).map((m) => {
+  const models = [
+    process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+  ];
+
+  const contents = messages.slice(-20).map((m) => {
     const parts: Array<Record<string, unknown>> = [{ text: m.content }];
     if (m.imageDataUrl && m.imageDataUrl.startsWith("data:image/")) {
       const [meta, b64] = m.imageDataUrl.split(",");
@@ -504,54 +537,64 @@ async function streamFromGemini(
     return { role: m.role === "assistant" ? "model" : "user", parts };
   });
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
-    }),
-  });
+  let lastError = "";
+  for (const model of [...new Set(models)]) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
 
-  if (!res.ok || !res.body) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`Provider returned ${res.status}: ${txt.slice(0, 160)}`);
-  }
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+      }),
+    });
 
-  const decoder = new TextDecoder();
-  const reader = res.body.getReader();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload);
-        const text =
-          parsed?.candidates?.[0]?.content?.parts
-            ?.map((p: { text?: string }) => p.text ?? "")
-            .join("") ?? "";
-        if (text) onDelta(text);
-      } catch {
-        // ignore
+    if (!res.ok || !res.body) {
+      lastError = `${model} (${res.status}): ${(await res.text().catch(() => "")).slice(0, 140)}`;
+      continue;
+    }
+
+    const decoder = new TextDecoder();
+    const reader = res.body.getReader();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const text =
+            parsed?.candidates?.[0]?.content?.parts
+              ?.map((p: { text?: string }) => p.text ?? "")
+              .join("") ?? "";
+          if (text) onDelta(text);
+        } catch {
+          // ignore
+        }
       }
     }
+    return;
   }
+
+  throw new Error(`Gemini error — check your API key. (${lastError})`);
 }
 
 async function streamFromDefaultFree(
   systemPrompt: string,
   messages: IncomingMsg[],
   onDelta: (chunk: string) => void
-): Promise<{ ok: boolean; rateLimited?: boolean; retryAfter?: number }> {
+): Promise<{ ok: boolean; retryAfter?: number }> {
   try {
     const res = await fetch("https://text.pollinations.ai/openai", {
       method: "POST",
@@ -561,7 +604,7 @@ async function streamFromDefaultFree(
         model: "openai",
         messages: [
           { role: "system", content: systemPrompt },
-          ...messages.slice(-12).map((m) => ({
+          ...messages.slice(-14).map((m) => ({
             role: m.role,
             content: m.imageDataUrl
               ? `${m.content} (User attached an image)`
@@ -584,11 +627,10 @@ async function streamFromDefaultFree(
     if (res.status === 402 || res.status === 429) {
       const txt = await res.text().catch(() => "");
       const match = txt.match(/Retry after (\d+)s|wait (\d+) seconds/i);
-      const secs = Number(match?.[1] || match?.[2] || 15);
-      return { ok: false, rateLimited: true, retryAfter: secs };
+      return { ok: false, retryAfter: Number(match?.[1] || match?.[2] || 15) };
     }
   } catch {
-    // fall through
+    // ignore
   }
   return { ok: false };
 }
@@ -605,7 +647,6 @@ export async function POST(req: NextRequest) {
     const language = String(body.language || "en-US");
     const userKey = String(body.apiKey || "").trim();
 
-    // User's local date/time passed from browser (defaults to server UTC formatted cleanly)
     const now = new Date();
     const timeZone = String(body.timeZone || "Asia/Kolkata");
     let localDateStr = "";
@@ -639,8 +680,8 @@ export async function POST(req: NextRequest) {
 
     const key =
       userKey ||
-      process.env.GROQ_API_KEY ||
       process.env.GEMINI_API_KEY ||
+      process.env.GROQ_API_KEY ||
       process.env.OPENAI_API_KEY ||
       "";
 
@@ -654,10 +695,7 @@ export async function POST(req: NextRequest) {
           const toolResult = await detectAndRunTools(latestUser);
 
           if (toolResult.statusLabel) {
-            emitEvent(controller, encoder, {
-              type: "status",
-              text: toolResult.statusLabel,
-            });
+            emitEvent(controller, encoder, { type: "status", text: toolResult.statusLabel });
           }
 
           for (const card of toolResult.cards) {
@@ -677,7 +715,12 @@ export async function POST(req: NextRequest) {
             emitEvent(controller, encoder, { type: "text", delta });
           };
 
-          // 1. If user or Vercel has a fast API key (Groq, Gemini, OpenAI) -> always use it first!
+          // PRIMARY (Exact Nani architecture): Real Gemini / Groq / OpenAI key with full conversation memory
+          if (key.startsWith("AIza")) {
+            await streamFromGemini(key, systemPrompt, messages, onDelta);
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
           if (key.startsWith("gsk_")) {
             await streamFromOpenAICompat(
               "https://api.groq.com/openai/v1/chat/completions",
@@ -687,11 +730,6 @@ export async function POST(req: NextRequest) {
               messages,
               onDelta
             );
-            emitEvent(controller, encoder, { type: "done" });
-            return;
-          }
-          if (key.startsWith("AIza")) {
-            await streamFromGemini(key, systemPrompt, messages, onDelta);
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
@@ -708,41 +746,33 @@ export async function POST(req: NextRequest) {
             return;
           }
 
-          // 2. Instant zero-latency answers for greetings, date, day, time, math, reminders, weather, photos, YouTube
+          // NO-KEY FALLBACK (only when GEMINI_API_KEY is not yet configured):
           if (toolResult.cards.length > 0 && toolResult.context) {
             emitChunkedText(toolResult.context, onDelta);
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
 
-          const instant = buildInstantLocalAnswer(
+          const smartLocal = buildSmartNoKeyReply(
+            messages,
             latestUser,
             localDateStr,
             localTimeStr,
             localDayStr
           );
-          if (instant) {
-            emitChunkedText(instant, onDelta);
+          if (smartLocal) {
+            emitChunkedText(smartLocal, onDelta);
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
 
-          // 3. Try free server-side LLM
-          const freeAttempt = await streamFromDefaultFree(
-            systemPrompt,
-            messages,
-            onDelta
-          );
+          const freeAttempt = await streamFromDefaultFree(systemPrompt, messages, onDelta);
           if (freeAttempt.ok) {
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
 
-          // 4. Signal browser to try direct-IP free LLM (bypasses Vercel's shared NAT cooldown) AND provide Wikipedia/web fallback
-          const wikiAnswer =
-            (await fetchWikipediaAnswer(latestUser)) ||
-            (toolResult.context ? toolResult.context.slice(0, 500) : null);
-
+          const wikiAnswer = await fetchWikipediaAnswer(latestUser);
           emitEvent(controller, encoder, {
             type: "client_fallback",
             systemPrompt,
