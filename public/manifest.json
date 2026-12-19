@@ -1,0 +1,16 @@
+{
+  "name": "Buddy AI Studio",
+  "short_name": "Buddy",
+  "description": "Free multimodal AI assistant with Claude/Gemini chat, Astra live voice, image generation, and 10-second AI video studio.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080a10",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
