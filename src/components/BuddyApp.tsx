@@ -771,6 +771,21 @@ export default function BuddyApp() {
             imageDataUrl: m.imageDataUrl,
           }));
 
+        const nowDate = new Date();
+        const timeZone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const localDateTime = `${nowDate.toLocaleDateString("en-US", {
+          timeZone,
+          weekday: "long",
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        })}, ${nowDate.toLocaleTimeString("en-US", {
+          timeZone,
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`;
+
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -782,6 +797,8 @@ export default function BuddyApp() {
             answerLength: settingsRef.current.answerLength,
             language: settingsRef.current.language,
             apiKey: settingsRef.current.apiKey,
+            timeZone,
+            localDateTime,
           }),
         });
 
@@ -813,6 +830,9 @@ export default function BuddyApp() {
                 delta?: string;
                 card?: RichCard;
                 error?: string;
+                systemPrompt?: string;
+                fallbackText?: string;
+                retryAfter?: number;
               };
 
               if (evt.type === "status" && evt.text) {
@@ -847,6 +867,48 @@ export default function BuddyApp() {
                     enqueueSpeechSentence(sentence, fromVoice);
                   }
                 }
+              } else if (evt.type === "client_fallback") {
+                // Server hit Vercel shared-IP cooldown: try direct browser call (uses user's own IP!)
+                let directReply = "";
+                try {
+                  const directRes = await fetch("https://text.pollinations.ai/openai", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    signal: controller.signal,
+                    body: JSON.stringify({
+                      model: "openai",
+                      messages: [
+                        ...(evt.systemPrompt
+                          ? [{ role: "system", content: evt.systemPrompt }]
+                          : []),
+                        ...history.slice(-10).map((m) => ({
+                          role: m.role,
+                          content: m.content,
+                        })),
+                      ],
+                      temperature: 0.7,
+                    }),
+                  });
+                  if (directRes.ok) {
+                    const directData = await directRes.json();
+                    directReply =
+                      String(directData?.choices?.[0]?.message?.content || "").trim();
+                  }
+                } catch {
+                  // ignore direct network/cooldown failure
+                }
+
+                const resolved =
+                  directReply ||
+                  evt.fallbackText?.trim() ||
+                  `The free AI limit is cooling down right now${
+                    evt.retryAfter ? ` (${evt.retryAfter}s)` : ""
+                  }. Open Settings and paste a free Google Gemini or Groq API key for instant, unlimited replies anytime.`;
+
+                accumulatedText = resolved;
+                patchAssistant(resolved, collectedCards);
+                if (fromVoice) setVoiceReplyCaption(resolved);
+                if (shouldSpeak) enqueueSpeechSentence(resolved, fromVoice);
               } else if (evt.type === "error" && evt.error) {
                 throw new Error(evt.error);
               }

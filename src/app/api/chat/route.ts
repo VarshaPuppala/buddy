@@ -34,6 +34,7 @@ function buildSystemPrompt(opts: {
   answerLength: AnswerLength;
   language: string;
   voiceMode: boolean;
+  localDateTime: string;
   liveContext: string;
 }): string {
   const langLabel =
@@ -47,11 +48,155 @@ function buildSystemPrompt(opts: {
     PERSONALITY_PROMPTS[opts.personality] || PERSONALITY_PROMPTS.friendly,
     LENGTH_PROMPTS[opts.answerLength] || LENGTH_PROMPTS.balanced,
     `Respond in ${langLabel}.`,
+    opts.localDateTime ? `Current local date and time for the user: ${opts.localDateTime}.` : "",
     voiceRules,
     opts.liveContext ? `\nLive verified tool context for this turn:\n${opts.liveContext}` : "",
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function safeEvalArithmetic(expr: string): number | null {
+  // Only allow digits, whitespace, + - * / ( ) .
+  const cleaned = expr.replace(/×/g, "*").replace(/÷/g, "/").trim();
+  if (!/^[\d\s+\-*/().]+$/.test(cleaned) || !/\d/.test(cleaned)) return null;
+  if (!/[+\-*/]/.test(cleaned)) return null;
+
+  // Recursive descent parser (zero eval/Function)
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < cleaned.length && cleaned[pos] === " ") pos++;
+  };
+
+  const parseNumber = (): number | null => {
+    skipWs();
+    if (cleaned[pos] === "(") {
+      pos++;
+      const val = parseExpr();
+      skipWs();
+      if (cleaned[pos] !== ")") return null;
+      pos++;
+      return val;
+    }
+    const start = pos;
+    if (cleaned[pos] === "-") pos++;
+    while (pos < cleaned.length && /[\d.]/.test(cleaned[pos])) pos++;
+    const token = cleaned.slice(start, pos);
+    const num = Number(token);
+    return Number.isFinite(num) && token !== "" && token !== "-" ? num : null;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parseNumber();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const op = cleaned[pos];
+      if (op !== "*" && op !== "/") break;
+      pos++;
+      const right = parseNumber();
+      if (right === null) return null;
+      if (op === "/") {
+        if (right === 0) return null;
+        left /= right;
+      } else {
+        left *= right;
+      }
+    }
+    return left;
+  };
+
+  const parseExpr = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const op = cleaned[pos];
+      if (op !== "+" && op !== "-") break;
+      pos++;
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const result = parseExpr();
+  skipWs();
+  return pos === cleaned.length && result !== null ? result : null;
+}
+
+function buildInstantLocalAnswer(
+  text: string,
+  localDateStr: string,
+  localTimeStr: string,
+  localDayStr: string
+): string | null {
+  const lower = text.toLowerCase().trim();
+  const parts: string[] = [];
+
+  const hasGreeting = /\b(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(lower);
+  const asksHowAreYou = /\bhow are you|how's it going|how r u|how are u\b/.test(lower);
+  const asksDate = /\b(today'?s? date|what(?:'s| is) the date|current date|what date)\b/.test(lower);
+  const asksDay = /\b(what day is (?:it|today)|today'?s? day|which day)\b/.test(lower);
+  const asksTime = /\b(what(?:'s| is) the time|current time|time right now|what time)\b/.test(lower);
+  const asksWho = /\b(who are you|what is your name|what's your name)\b/.test(lower);
+  const asksThanks = /\b(thank you|thanks|thx)\b/.test(lower);
+  const asksJoke = /\b(tell me a joke|make me laugh|say a joke)\b/.test(lower);
+
+  if (asksHowAreYou) {
+    parts.push("I'm doing great, thanks for asking!");
+  } else if (hasGreeting && (asksDate || asksDay || asksTime)) {
+    parts.push("Hey! Doing great.");
+  }
+
+  if (asksDate && asksDay) {
+    parts.push(`Today is ${localDateStr}.`);
+  } else if (asksDate) {
+    parts.push(`Today's date is ${localDateStr}.`);
+  } else if (asksDay) {
+    parts.push(`Today is ${localDayStr}.`);
+  }
+
+  if (asksTime) {
+    parts.push(`The current time is ${localTimeStr}.`);
+  }
+
+  if (parts.length > 0) {
+    return parts.join(" ");
+  }
+
+  // Pure short greeting (only when user didn't ask an extra topic question)
+  const wordCount = lower.split(/\s+/).filter(Boolean).length;
+  if (hasGreeting && wordCount <= 5) {
+    return "Hey! Good to hear from you. What can I help you with today?";
+  }
+  if (asksWho) {
+    return "I'm Buddy, your personal voice and chat assistant. Ask me anything, check the weather, search for photos, or set a reminder.";
+  }
+  if (asksThanks && wordCount <= 5) {
+    return "Anytime! Let me know if you need anything else.";
+  }
+  if (asksJoke) {
+    const jokes = [
+      "Why do programmers prefer dark mode? Because light attracts bugs.",
+      "Why did the computer go to the doctor? Because it caught a virus and kept freezing up.",
+      "I told my laptop I needed a break, and now it won't stop sending me Kit-Kat ads.",
+    ];
+    return jokes[Math.floor(Date.now() / 1000) % jokes.length];
+  }
+
+  // Simple math question like "what is 25 * 48"
+  const mathMatch = lower.match(/^(?:what(?:'s| is)\s+|calculate\s+|solve\s+)?([\d\s+\-*/().×÷]+)[?=]*$/);
+  if (mathMatch) {
+    const val = safeEvalArithmetic(mathMatch[1]);
+    if (val !== null) {
+      const formatted = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+      return `${mathMatch[1].trim()} equals ${formatted}.`;
+    }
+  }
+
+  return null;
 }
 
 async function fetchLiveWeather(city: string): Promise<RichCard | null> {
@@ -115,6 +260,44 @@ async function fetchWikipediaPhotos(query: string): Promise<RichCard | null> {
   }
 }
 
+async function fetchWikipediaAnswer(rawQuery: string): Promise<string | null> {
+  try {
+    const cleaned = rawQuery
+      .replace(/^(?:please\s+)?(?:explain|tell me about|what (?:is|are|was|were)|who (?:is|are|was|were)|define|describe)\s+(?:a |an |the )?/i, "")
+      .replace(/\s+(?:like i(?:'m| am)\s+\d+|in simple (?:words|terms)|briefly|please)[?!.]*$/i, "")
+      .replace(/[?!.]+$/, "")
+      .trim();
+    if (cleaned.length < 2) return null;
+
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      cleaned
+    )}&srlimit=1&format=json&origin=*`;
+    const sRes = await fetch(searchUrl, {
+      headers: { "User-Agent": "Buddy-Assistant/1.0" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!sRes.ok) return null;
+    const sData = await sRes.json();
+    const topTitle = sData?.query?.search?.[0]?.title;
+    if (!topTitle) return null;
+
+    const sumRes = await fetch(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`,
+      { headers: { "User-Agent": "Buddy-Assistant/1.0" }, signal: AbortSignal.timeout(5000) }
+    );
+    if (!sumRes.ok) return null;
+    const sumData = await sumRes.json();
+    const extract = String(sumData?.extract || "").trim();
+    if (!extract) return null;
+
+    // Keep concise & readable for voice
+    const sentences = extract.match(/[^.!?]+[.!?]+/g) || [extract];
+    return sentences.slice(0, 3).join(" ").trim();
+  } catch {
+    return null;
+  }
+}
+
 async function fetchWebSummary(query: string): Promise<string> {
   try {
     const res = await fetch(
@@ -153,7 +336,7 @@ async function detectAndRunTools(
     if (card && card.kind === "weather") {
       cards.push(card);
       contextLines.push(
-        `Current live weather in ${card.location}: ${card.tempC}°C (${card.tempF}°F), feels like ${card.feelsLikeC}°C, ${card.condition}, humidity ${card.humidity}, wind ${card.windKmph}.`
+        `Live weather in ${card.location}: ${card.tempC}°C (${card.tempF}°F), feels like ${card.feelsLikeC}°C, ${card.condition}, humidity ${card.humidity}, wind ${card.windKmph}.`
       );
       return { cards, context: contextLines.join("\n"), statusLabel: `Checking weather in ${city}…` };
     }
@@ -181,7 +364,7 @@ async function detectAndRunTools(
       triggerAt: Date.now() + ms,
     });
     contextLines.push(
-      `A live reminder has been scheduled in the user's browser for ${qty} ${unit} from now: "${label}". Confirm it warmly.`
+      `Done! I've set a reminder for ${qty} ${unit} from now to "${label}".`
     );
     return { cards, context: contextLines.join("\n"), statusLabel: "Setting reminder…" };
   }
@@ -196,7 +379,7 @@ async function detectAndRunTools(
     if (photoCard && photoCard.kind === "photos") {
       cards.push(photoCard);
       contextLines.push(
-        `Displayed ${photoCard.photos.length} photos for "${q}" directly in the chat. Briefly describe "${q}" naturally.`
+        `Here are ${photoCard.photos.length} photos of ${q}.`
       );
       return { cards, context: contextLines.join("\n"), statusLabel: `Finding photos of ${q}…` };
     }
@@ -214,7 +397,7 @@ async function detectAndRunTools(
       url: ytUrl,
     });
     contextLines.push(
-      `A clickable YouTube card for "${query}" has been shown to the user. Acknowledge warmly.`
+      `Sure! I prepared a YouTube link for "${query}" right above.`
     );
     return { cards, context: contextLines.join("\n"), statusLabel: "Preparing YouTube link…" };
   }
@@ -223,7 +406,7 @@ async function detectAndRunTools(
   if (/latest|news|who is|what is|search the web|current/i.test(text)) {
     const webCtx = await fetchWebSummary(text);
     if (webCtx) {
-      contextLines.push(`Instant web summary:\n${webCtx}`);
+      contextLines.push(webCtx);
     }
   }
 
@@ -236,6 +419,15 @@ function emitEvent(
   obj: Record<string, unknown>
 ) {
   controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+}
+
+function emitChunkedText(
+  text: string,
+  onDelta: (chunk: string) => void
+) {
+  for (let i = 0; i < text.length; i += 24) {
+    onDelta(text.slice(i, i + 24));
+  }
 }
 
 async function streamFromOpenAICompat(
@@ -359,47 +551,46 @@ async function streamFromDefaultFree(
   systemPrompt: string,
   messages: IncomingMsg[],
   onDelta: (chunk: string) => void
-) {
-  const res = await fetch("https://text.pollinations.ai/openai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "openai",
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...messages.slice(-12).map((m) => ({
-          role: m.role,
-          content: m.imageDataUrl
-            ? `${m.content} (User attached an image)`
-            : m.content,
-        })),
-      ],
-      temperature: 0.7,
-    }),
-  });
+): Promise<{ ok: boolean; rateLimited?: boolean; retryAfter?: number }> {
+  try {
+    const res = await fetch("https://text.pollinations.ai/openai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({
+        model: "openai",
+        messages: [
+          { role: "system", content: systemPrompt },
+          ...messages.slice(-12).map((m) => ({
+            role: m.role,
+            content: m.imageDataUrl
+              ? `${m.content} (User attached an image)`
+              : m.content,
+          })),
+        ],
+        temperature: 0.7,
+      }),
+    });
 
-  if (res.ok) {
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content === "string" && content.trim()) {
-      const clean = content.trim();
-      for (let i = 0; i < clean.length; i += 24) {
-        onDelta(clean.slice(i, i + 24));
+    if (res.ok) {
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content === "string" && content.trim()) {
+        emitChunkedText(content.trim(), onDelta);
+        return { ok: true };
       }
-      return;
     }
-  }
 
-  if (res.status === 402 || res.status === 429) {
-    const txt = await res.text().catch(() => "");
-    const match = txt.match(/Retry after (\d+)s|wait (\d+) seconds/i);
-    const secs = Number(match?.[1] || match?.[2] || 15);
-    throw new Error(
-      `Free server cooldown (${secs}s). Wait a moment or add a free Groq/Gemini key in Settings for instant replies.`
-    );
+    if (res.status === 402 || res.status === 429) {
+      const txt = await res.text().catch(() => "");
+      const match = txt.match(/Retry after (\d+)s|wait (\d+) seconds/i);
+      const secs = Number(match?.[1] || match?.[2] || 15);
+      return { ok: false, rateLimited: true, retryAfter: secs };
+    }
+  } catch {
+    // fall through
   }
-
-  throw new Error("Assistant is briefly busy — please try again.");
+  return { ok: false };
 }
 
 export async function POST(req: NextRequest) {
@@ -413,6 +604,34 @@ export async function POST(req: NextRequest) {
     const answerLength = (body.answerLength as AnswerLength) || "balanced";
     const language = String(body.language || "en-US");
     const userKey = String(body.apiKey || "").trim();
+
+    // User's local date/time passed from browser (defaults to server UTC formatted cleanly)
+    const now = new Date();
+    const timeZone = String(body.timeZone || "Asia/Kolkata");
+    let localDateStr = "";
+    let localTimeStr = "";
+    let localDayStr = "";
+    try {
+      localDateStr = now.toLocaleDateString("en-US", {
+        timeZone,
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+      localDayStr = now.toLocaleDateString("en-US", { timeZone, weekday: "long" });
+      localTimeStr = now.toLocaleTimeString("en-US", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      localDateStr = now.toDateString();
+      localDayStr = now.toLocaleDateString("en-US", { weekday: "long" });
+      localTimeStr = now.toTimeString().slice(0, 5);
+    }
+
+    const clientDateTime = String(body.localDateTime || `${localDateStr}, ${localTimeStr}`).trim();
 
     if (messages.length === 0) {
       return Response.json({ error: "Messages required" }, { status: 400 });
@@ -450,6 +669,7 @@ export async function POST(req: NextRequest) {
             answerLength,
             language,
             voiceMode,
+            localDateTime: clientDateTime,
             liveContext: toolResult.context,
           });
 
@@ -457,6 +677,7 @@ export async function POST(req: NextRequest) {
             emitEvent(controller, encoder, { type: "text", delta });
           };
 
+          // 1. If user or Vercel has a fast API key (Groq, Gemini, OpenAI) -> always use it first!
           if (key.startsWith("gsk_")) {
             await streamFromOpenAICompat(
               "https://api.groq.com/openai/v1/chat/completions",
@@ -466,9 +687,15 @@ export async function POST(req: NextRequest) {
               messages,
               onDelta
             );
-          } else if (key.startsWith("AIza")) {
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
+          if (key.startsWith("AIza")) {
             await streamFromGemini(key, systemPrompt, messages, onDelta);
-          } else if (key.startsWith("sk-")) {
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
+          if (key.startsWith("sk-")) {
             await streamFromOpenAICompat(
               "https://api.openai.com/v1/chat/completions",
               "gpt-4o-mini",
@@ -477,19 +704,51 @@ export async function POST(req: NextRequest) {
               messages,
               onDelta
             );
-          } else {
-            try {
-              await streamFromDefaultFree(systemPrompt, messages, onDelta);
-            } catch (freeErr) {
-              // If live tool card already answered weather/reminder/youtube cleanly, return a helpful reply instead of failing!
-              if (toolResult.cards.length > 0 && toolResult.context) {
-                onDelta(toolResult.context.replace(/^Current live weather in /, "Here is the live weather in "));
-              } else {
-                throw freeErr;
-              }
-            }
+            emitEvent(controller, encoder, { type: "done" });
+            return;
           }
 
+          // 2. Instant zero-latency answers for greetings, date, day, time, math, reminders, weather, photos, YouTube
+          if (toolResult.cards.length > 0 && toolResult.context) {
+            emitChunkedText(toolResult.context, onDelta);
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
+
+          const instant = buildInstantLocalAnswer(
+            latestUser,
+            localDateStr,
+            localTimeStr,
+            localDayStr
+          );
+          if (instant) {
+            emitChunkedText(instant, onDelta);
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
+
+          // 3. Try free server-side LLM
+          const freeAttempt = await streamFromDefaultFree(
+            systemPrompt,
+            messages,
+            onDelta
+          );
+          if (freeAttempt.ok) {
+            emitEvent(controller, encoder, { type: "done" });
+            return;
+          }
+
+          // 4. Signal browser to try direct-IP free LLM (bypasses Vercel's shared NAT cooldown) AND provide Wikipedia/web fallback
+          const wikiAnswer =
+            (await fetchWikipediaAnswer(latestUser)) ||
+            (toolResult.context ? toolResult.context.slice(0, 500) : null);
+
+          emitEvent(controller, encoder, {
+            type: "client_fallback",
+            systemPrompt,
+            fallbackText: wikiAnswer || "",
+            retryAfter: freeAttempt.retryAfter || 0,
+          });
           emitEvent(controller, encoder, { type: "done" });
         } catch (err) {
           emitEvent(controller, encoder, {

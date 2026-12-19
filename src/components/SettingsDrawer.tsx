@@ -396,7 +396,25 @@ export default function SettingsDrawer({
               Optional Free API Key
             </h3>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Works free out of the box, or paste a free Groq (<code>gsk_</code>), Gemini (<code>AIza</code>), or OpenAI (<code>sk-</code>) key for zero cooldown & vision support.
+              For instant unlimited replies (just like Nani), paste a free key from{" "}
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="text-orange-400 underline"
+              >
+                Google AI Studio
+              </a>{" "}
+              (<code>AIza…</code>) or{" "}
+              <a
+                href="https://console.groq.com/keys"
+                target="_blank"
+                rel="noreferrer"
+                className="text-orange-400 underline"
+              >
+                Groq Console
+              </a>{" "}
+              (<code>gsk_…</code>). Stored only in your browser.
             </p>
             <input
               type="password"
