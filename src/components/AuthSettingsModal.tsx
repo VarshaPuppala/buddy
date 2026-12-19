@@ -194,10 +194,10 @@ export default function AuthSettingsModal({
                 >
                   <span className="flex items-center gap-1.5 text-xs font-semibold">
                     <Server className="h-4 w-4 text-fuchsia-400" />
-                    My Local Server
+                    My Python Buddy Server
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Connect your own Ollama, llama.cpp, or local Stable Diffusion
+                    Connect to python_buddy (FastAPI + PyTorch + Transformers + Diffusers)
                   </span>
                 </button>
               </div>

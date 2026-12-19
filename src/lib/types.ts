@@ -86,9 +86,9 @@ export interface BuddySettings {
 export const DEFAULT_SETTINGS: BuddySettings = {
   engineMode: "browser-webgpu",
   localModelId: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
-  selfHostedLlmUrl: "http://localhost:11434/v1/chat/completions",
-  selfHostedLlmModel: "llama3.2",
-  selfHostedSdUrl: "",
+  selfHostedLlmUrl: "http://localhost:8000/v1/chat/completions",
+  selfHostedLlmModel: "Qwen/Qwen2.5-1.5B-Instruct",
+  selfHostedSdUrl: "http://localhost:8000",
   voiceRate: 1.0,
   voicePitch: 1.0,
   autoSpeak: false,

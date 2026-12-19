@@ -517,10 +517,37 @@ export async function generateBuddyImageLocal(params: {
   const { prompt, style, aspectRatio, selfHostedSdUrl } = params;
   const dims = ASPECT_DIMS[aspectRatio] ?? ASPECT_DIMS["1:1"];
 
-  // Optional: If user configured their own local Stable Diffusion WebUI on localhost
+  // Optional: If user configured their own local Python Buddy server (localhost:8000) or Stable Diffusion WebUI
   if (selfHostedSdUrl && selfHostedSdUrl.trim()) {
+    const base = selfHostedSdUrl.replace(/\/$/, "");
+    // 1. Try Buddy's own Python FastAPI image route (/v1/image)
     try {
-      const sdRes = await fetch(`${selfHostedSdUrl.replace(/\/$/, "")}/sdapi/v1/txt2img`, {
+      const pyRes = await fetch(`${base}/v1/image`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          style,
+          width: Math.min(1024, dims.width),
+          height: Math.min(1024, dims.height),
+        }),
+      });
+      if (pyRes.ok) {
+        const json = await pyRes.json();
+        if (json?.image_base64) {
+          return {
+            dataUrl: `data:image/png;base64,${json.image_base64}`,
+            width: dims.width,
+            height: dims.height,
+          };
+        }
+      }
+    } catch {
+      // ignore and try SD WebUI next
+    }
+    // 2. Try local Stable Diffusion WebUI (/sdapi/v1/txt2img)
+    try {
+      const sdRes = await fetch(`${base}/sdapi/v1/txt2img`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
