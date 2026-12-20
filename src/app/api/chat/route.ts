@@ -678,12 +678,32 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: "Messages required" }, { status: 400 });
     }
 
-    const key =
-      userKey ||
-      process.env.GEMINI_API_KEY ||
-      process.env.GROQ_API_KEY ||
-      process.env.OPENAI_API_KEY ||
-      "";
+    // Clean env values (strip quotes/whitespace/newlines that often sneak in when pasting)
+    const cleanEnv = (v?: string) => (v || "").trim().replace(/^["']|["']$/g, "").trim();
+    const envGemini = cleanEnv(process.env.GEMINI_API_KEY);
+    const envGroq = cleanEnv(process.env.GROQ_API_KEY);
+    const envOpenAI = cleanEnv(process.env.OPENAI_API_KEY);
+
+    // Decide provider: user key detected by prefix; otherwise env var NAME decides (no prefix guessing)
+    let provider: "gemini" | "groq" | "openai" | "none" = "none";
+    let key = "";
+    if (userKey) {
+      key = userKey;
+      provider = userKey.startsWith("gsk_")
+        ? "groq"
+        : userKey.startsWith("sk-")
+        ? "openai"
+        : "gemini";
+    } else if (envGemini) {
+      key = envGemini;
+      provider = "gemini";
+    } else if (envGroq) {
+      key = envGroq;
+      provider = "groq";
+    } else if (envOpenAI) {
+      key = envOpenAI;
+      provider = "openai";
+    }
 
     const latestUser =
       [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
@@ -716,12 +736,12 @@ export async function POST(req: NextRequest) {
           };
 
           // PRIMARY (Exact Nani architecture): Real Gemini / Groq / OpenAI key with full conversation memory
-          if (key.startsWith("AIza")) {
+          if (provider === "gemini") {
             await streamFromGemini(key, systemPrompt, messages, onDelta);
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
-          if (key.startsWith("gsk_")) {
+          if (provider === "groq") {
             await streamFromOpenAICompat(
               "https://api.groq.com/openai/v1/chat/completions",
               "llama-3.3-70b-versatile",
@@ -733,7 +753,7 @@ export async function POST(req: NextRequest) {
             emitEvent(controller, encoder, { type: "done" });
             return;
           }
-          if (key.startsWith("sk-")) {
+          if (provider === "openai") {
             await streamFromOpenAICompat(
               "https://api.openai.com/v1/chat/completions",
               "gpt-4o-mini",
