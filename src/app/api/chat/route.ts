@@ -514,18 +514,47 @@ async function streamFromOpenAICompat(
   }
 }
 
-// Same architecture as Nani: Google Gemini streaming with model fallback
+// Same architecture as Nani: Google Gemini streaming with model fallback + auto-discovery
 async function streamFromGemini(
   apiKey: string,
   systemPrompt: string,
   messages: IncomingMsg[],
   onDelta: (chunk: string) => void
 ) {
-  const models = [
-    process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+  const candidates = [
+    process.env.GEMINI_MODEL || "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
   ];
+
+  // If hardcoded models fail (e.g. deprecated/renamed), discover active models from Gemini API
+  const discoverModels = async (): Promise<string[]> => {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (!r.ok) return [];
+      const data = await r.json();
+      const list = Array.isArray(data?.models) ? data.models : [];
+      return list
+        .filter(
+          (m: { name?: string; supportedGenerationMethods?: string[] }) =>
+            m.supportedGenerationMethods?.includes("generateContent") &&
+            /gemini/i.test(m.name || "") &&
+            !/embedding|imagen|veo|tts|audio/i.test(m.name || "")
+        )
+        .sort((a: { name?: string }, b: { name?: string }) => {
+          const score = (n = "") =>
+            /flash-lite/i.test(n) ? 0 : /flash/i.test(n) ? 1 : 2;
+          return score(a.name) - score(b.name);
+        })
+        .map((m: { name: string }) => m.name.replace(/^models\//, ""))
+        .slice(0, 4);
+    } catch {
+      return [];
+    }
+  };
 
   const contents = messages.slice(-20).map((m) => {
     const parts: Array<Record<string, unknown>> = [{ text: m.content }];
@@ -537,57 +566,64 @@ async function streamFromGemini(
     return { role: m.role === "assistant" ? "model" : "user", parts };
   });
 
-  let lastError = "";
-  for (const model of [...new Set(models)]) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const errors: string[] = [];
+  const tryModels = async (modelList: string[]): Promise<boolean> => {
+    for (const model of [...new Set(modelList)]) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
-      }),
-    });
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
+        }),
+      });
 
-    if (!res.ok || !res.body) {
-      lastError = `${model} (${res.status}): ${(await res.text().catch(() => "")).slice(0, 140)}`;
-      continue;
-    }
+      if (!res.ok || !res.body) {
+        errors.push(`${model} (${res.status}): ${(await res.text().catch(() => "")).slice(0, 120)}`);
+        continue;
+      }
 
-    const decoder = new TextDecoder();
-    const reader = res.body.getReader();
-    let buffer = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(payload);
-          const text =
-            parsed?.candidates?.[0]?.content?.parts
-              ?.map((p: { text?: string }) => p.text ?? "")
-              .join("") ?? "";
-          if (text) onDelta(text);
-        } catch {
-          // ignore
+      const decoder = new TextDecoder();
+      const reader = res.body.getReader();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(payload);
+            const text =
+              parsed?.candidates?.[0]?.content?.parts
+                ?.map((p: { text?: string }) => p.text ?? "")
+                .join("") ?? "";
+            if (text) onDelta(text);
+          } catch {
+            // ignore
+          }
         }
       }
+      return true;
     }
-    return;
-  }
+    return false;
+  };
 
-  throw new Error(`Gemini error — check your API key. (${lastError})`);
+  if (await tryModels(candidates)) return;
+  const discovered = await discoverModels();
+  if (discovered.length > 0 && (await tryModels(discovered))) return;
+
+  throw new Error(`Gemini error — ${errors.join(" | ")}`);
 }
 
 async function streamFromDefaultFree(
